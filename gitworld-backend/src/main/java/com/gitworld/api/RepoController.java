@@ -221,6 +221,21 @@ public class RepoController {
         return gitService.push(repoId, force);
     }
 
+    @GetMapping("/undo-state")
+    public GitRepositoryService.UndoStateDto undoState(@PathVariable String repoId) {
+        return gitService.getUndoState(repoId);
+    }
+
+    @PostMapping("/undo")
+    public GitCommandResult undo(@PathVariable String repoId) {
+        return gitService.undo(repoId);
+    }
+
+    @PostMapping("/redo")
+    public GitCommandResult redo(@PathVariable String repoId) {
+        return gitService.redo(repoId);
+    }
+
     @PostMapping("/cancel")
     public java.util.Map<String, Boolean> cancel(@PathVariable String repoId) {
         return java.util.Map.of("cancelled", gitService.cancelOperation(repoId));
