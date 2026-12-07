@@ -23,6 +23,8 @@ import org.eclipse.jgit.treewalk.EmptyTreeIterator;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -512,6 +514,34 @@ public class GitRepositoryService {
 
     public GitCommandResult stashDrop(String repoId, String stashRef) {
         return cli.run(workspaceService.requireRepoPath(repoId), "stash", "drop", stashRef);
+    }
+
+    public String readWorkingFile(String repoId, String relativePath) throws IOException {
+        Path target = resolveSafeWorkingFile(repoId, relativePath);
+        if (!Files.exists(target) || Files.isDirectory(target)) {
+            throw new IllegalArgumentException("File does not exist in working tree: " + relativePath);
+        }
+        return Files.readString(target, StandardCharsets.UTF_8);
+    }
+
+    public void writeWorkingFile(String repoId, String relativePath, String content) throws IOException {
+        Path target = resolveSafeWorkingFile(repoId, relativePath);
+        if (target.getParent() != null) {
+            Files.createDirectories(target.getParent());
+        }
+        Files.writeString(target, content == null ? "" : content, StandardCharsets.UTF_8);
+    }
+
+    private Path resolveSafeWorkingFile(String repoId, String relativePath) {
+        if (relativePath == null || relativePath.isBlank()) {
+            throw new IllegalArgumentException("File path is required");
+        }
+        Path repoDir = workspaceService.requireRepoPath(repoId).toAbsolutePath().normalize();
+        Path target = repoDir.resolve(relativePath).normalize();
+        if (!target.startsWith(repoDir) || target.equals(repoDir) || target.startsWith(repoDir.resolve(".git"))) {
+            throw new IllegalArgumentException("Invalid file path");
+        }
+        return target;
     }
 
     private String[] buildArgs(List<String> prefix, List<String> paths) {

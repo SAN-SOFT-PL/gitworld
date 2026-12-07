@@ -234,6 +234,21 @@ export class GitApiService {
     return this.http.get<RefsResponse>(this.url(`/api/repos/${repoId}/refs`), { headers: this.headers() });
   }
 
+  getWorkingFile(repoId: string, path: string): Observable<{ path: string; content: string }> {
+    return this.http.get<{ path: string; content: string }>(
+      this.url(`/api/repos/${repoId}/file?path=${encodeURIComponent(path)}`),
+      { headers: this.headers() }
+    );
+  }
+
+  saveWorkingFile(repoId: string, path: string, content: string): Observable<{ path: string; saved: boolean }> {
+    return this.http.put<{ path: string; saved: boolean }>(
+      this.url(`/api/repos/${repoId}/file`),
+      { path, content },
+      { headers: this.headers() }
+    );
+  }
+
   getWorkingDiff(repoId: string, path: string, staged: boolean): Observable<DiffResponse> {
     return this.http.get<DiffResponse>(
       this.url(`/api/repos/${repoId}/diff?path=${encodeURIComponent(path)}&staged=${staged}`),

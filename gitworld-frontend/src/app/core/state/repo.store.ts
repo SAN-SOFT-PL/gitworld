@@ -36,7 +36,7 @@ export class RepoStore {
   readonly selectedCommitSha = signal<string | null>(null);
   readonly commitDetails = signal<CommitDetails | null>(null);
 
-  readonly activeDiff = signal<{ path: string; content: string } | null>(null);
+  readonly activeDiff = signal<{ path: string; content: string; editable?: boolean; staged?: boolean } | null>(null);
   readonly pushForcePrompt = signal<{ branch: string } | null>(null);
   readonly busyAction = signal<string | null>(null);
   readonly toast = signal<ToastNotice | null>(null);
@@ -261,14 +261,14 @@ export class RepoStore {
     const id = this.activeTabId();
     if (!id) return;
     const diff = await firstValueFrom(this.api.getWorkingDiff(id, path, staged));
-    this.activeDiff.set(diff);
+    this.activeDiff.set({ ...diff, editable: true, staged });
   }
 
   async openCommitFileDiff(sha: string, path: string): Promise<void> {
     const id = this.activeTabId();
     if (!id) return;
     const diff = await firstValueFrom(this.api.getCommitFileDiff(id, sha, path));
-    this.activeDiff.set(diff);
+    this.activeDiff.set({ ...diff, editable: false });
   }
 
   closeDiff(): void {

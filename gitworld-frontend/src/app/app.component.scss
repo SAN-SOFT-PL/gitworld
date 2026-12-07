@@ -173,8 +173,8 @@
 
 .toast {
   position: fixed;
-  bottom: 18px;
-  right: 18px;
+  bottom: 34px;
+  left: 18px;
   max-width: 440px;
   max-height: 160px;
   overflow-y: auto;
@@ -189,6 +189,12 @@
   color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
+  opacity: 0.3;
+  transition: opacity 0.18s ease;
+}
+
+.toast:hover {
+  opacity: 1;
 }
 
 .toast.success {

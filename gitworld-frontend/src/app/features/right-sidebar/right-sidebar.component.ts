@@ -522,6 +522,7 @@ export class RightSidebarComponent {
       this.summary.set('');
       this.description.set('');
       this.amend.set(false);
+      this.store.closeDiff();
     }
   }
 

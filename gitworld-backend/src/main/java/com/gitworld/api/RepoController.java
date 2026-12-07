@@ -34,6 +34,19 @@ public class RepoController {
         return gitService.getStatus(repoId);
     }
 
+    public record SaveFileRequest(String path, String content) {}
+
+    @GetMapping("/file")
+    public java.util.Map<String, String> readWorkingFile(@PathVariable String repoId, @RequestParam String path) throws Exception {
+        return java.util.Map.of("path", path, "content", gitService.readWorkingFile(repoId, path));
+    }
+
+    @PutMapping("/file")
+    public java.util.Map<String, Object> saveWorkingFile(@PathVariable String repoId, @RequestBody SaveFileRequest req) throws Exception {
+        gitService.writeWorkingFile(repoId, req.path(), req.content());
+        return java.util.Map.of("path", req.path(), "saved", true);
+    }
+
     @GetMapping("/diff")
     public DiffResponseDto getWorkingDiff(
             @PathVariable String repoId,

@@ -1,8 +1,11 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import { firstValueFrom } from 'rxjs';
 import { LucideAngularModule } from 'lucide-angular';
 import hljs from 'highlight.js/lib/common';
+import { GitApiService } from '../../core/services/git-api.service';
 import { RepoStore } from '../../core/state/repo.store';
 
 interface DiffRow {
@@ -57,7 +60,7 @@ const EXT_TO_LANG: Record<string, string> = {
 @Component({
   selector: 'app-diff-viewer',
   standalone: true,
-  imports: [CommonModule, LucideAngularModule],
+  imports: [CommonModule, FormsModule, LucideAngularModule],
   template: `
     @if (store.activeDiff(); as diff) {
       <div class="diff-overlay">
@@ -67,17 +70,44 @@ const EXT_TO_LANG: Record<string, string> = {
             <span class="diff-path">{{ diff.path }}</span>
           </div>
           <div class="diff-controls">
-            <div class="view-switch">
-              <button [class.active]="mode() === 'inline'" (click)="mode.set('inline')">Inline</button>
-              <button [class.active]="mode() === 'split'" (click)="mode.set('split')">Split</button>
-            </div>
+            @if (diff.editable && !editing()) {
+              <button class="edit-btn" (click)="enterEdit(diff.path)" title="Edit working file">
+                <lucide-icon name="pencil" [size]="12"></lucide-icon>
+                <span>Edit</span>
+              </button>
+            }
+            @if (editing()) {
+              <button class="edit-btn cancel" [disabled]="saving()" (click)="cancelEdit()">
+                Cancel
+              </button>
+              <button class="edit-btn save" [disabled]="saving()" (click)="saveEdit(diff.path, diff.staged)">
+                <lucide-icon name="check" [size]="12"></lucide-icon>
+                <span>{{ saving() ? 'Saving...' : 'Save' }}</span>
+              </button>
+            } @else {
+              <div class="view-switch">
+                <button [class.active]="mode() === 'inline'" (click)="mode.set('inline')">Inline</button>
+                <button [class.active]="mode() === 'split'" (click)="mode.set('split')">Split</button>
+              </div>
+            }
             <button class="close-diff" (click)="store.closeDiff()" title="Close diff">
               <lucide-icon name="x" [size]="14"></lucide-icon>
             </button>
           </div>
         </div>
 
-        <div class="diff-body">
+        @if (editing()) {
+          <div class="editor-wrap">
+            <textarea
+              class="file-editor"
+              [ngModel]="editContent()"
+              (ngModelChange)="editContent.set($event)"
+              (keydown)="onEditorKeydown($event, diff.path, diff.staged)"
+              spellcheck="false"
+            ></textarea>
+          </div>
+        } @else {
+          <div class="diff-body">
           @if (hunks().length === 0) {
             <div class="empty-diff">(No textual diff available)</div>
           } @else if (mode() === 'inline') {
@@ -115,7 +145,8 @@ const EXT_TO_LANG: Record<string, string> = {
               </div>
             }
           }
-        </div>
+          </div>
+        }
       </div>
     }
   `,
@@ -155,6 +186,51 @@ const EXT_TO_LANG: Record<string, string> = {
       align-items: center;
       gap: 10px;
       flex-shrink: 0;
+    }
+    .edit-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-primary);
+    }
+    .edit-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.12);
+    }
+    .edit-btn.save {
+      background: var(--accent-blue);
+      color: #09101c;
+      font-weight: 700;
+    }
+    .edit-btn.save:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+    .edit-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .editor-wrap {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      padding: 10px 12px;
+    }
+    .file-editor {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      resize: none;
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      tab-size: 2;
+      background: rgba(0, 0, 0, 0.28);
+      border-radius: 8px;
     }
     .view-switch {
       display: flex;
@@ -281,9 +357,77 @@ const EXT_TO_LANG: Record<string, string> = {
 })
 export class DiffViewerComponent {
   readonly store = inject(RepoStore);
+  private readonly api = inject(GitApiService);
   private readonly sanitizer = inject(DomSanitizer);
 
   readonly mode = signal<'inline' | 'split'>('inline');
+  readonly editing = signal(false);
+  readonly editContent = signal('');
+  readonly saving = signal(false);
+  private loadedPath: string | null = null;
+
+  constructor() {
+    effect(() => {
+      const diff = this.store.activeDiff();
+      if (!diff || diff.path !== this.loadedPath) {
+        this.editing.set(false);
+        this.loadedPath = diff?.path ?? null;
+      }
+    });
+  }
+
+  async enterEdit(path: string): Promise<void> {
+    const id = this.store.activeTabId();
+    if (!id) return;
+    try {
+      const file = await firstValueFrom(this.api.getWorkingFile(id, path));
+      this.editContent.set(file.content);
+      this.editing.set(true);
+    } catch (err: any) {
+      this.store.showToast('error', err?.error?.error || `Cannot open ${path} for editing`);
+    }
+  }
+
+  cancelEdit(): void {
+    this.editing.set(false);
+  }
+
+  async saveEdit(path: string, staged?: boolean): Promise<void> {
+    const id = this.store.activeTabId();
+    if (!id || this.saving()) return;
+    this.saving.set(true);
+    try {
+      await firstValueFrom(this.api.saveWorkingFile(id, path, this.editContent()));
+      this.editing.set(false);
+      await this.store.refreshActiveRepo(false);
+      await this.store.openWorkingDiff(path, Boolean(staged));
+      this.store.showToast('success', `Saved ${path}`);
+    } catch (err: any) {
+      this.store.showToast('error', err?.error?.error || `Failed to save ${path}`);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  onEditorKeydown(event: KeyboardEvent, path: string, staged?: boolean): void {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      this.saveEdit(path, staged);
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const ta = event.target as HTMLTextAreaElement;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const val = this.editContent();
+      const next = val.slice(0, start) + '  ' + val.slice(end);
+      this.editContent.set(next);
+      setTimeout(() => {
+        ta.selectionStart = ta.selectionEnd = start + 2;
+      }, 0);
+    }
+  }
 
   readonly hunks = computed<DiffHunk[]>(() => {
     const diff = this.store.activeDiff();
