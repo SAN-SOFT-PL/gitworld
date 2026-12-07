@@ -1,10 +1,24 @@
-import { Component, computed, effect, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnDestroy, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 import { LucideAngularModule } from 'lucide-angular';
 import hljs from 'highlight.js/lib/common';
+import { basicSetup } from 'codemirror';
+import { EditorState, Extension } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
+import { indentWithTab } from '@codemirror/commands';
+import { oneDark } from '@codemirror/theme-one-dark';
+import { java } from '@codemirror/lang-java';
+import { javascript } from '@codemirror/lang-javascript';
+import { html } from '@codemirror/lang-html';
+import { css } from '@codemirror/lang-css';
+import { json } from '@codemirror/lang-json';
+import { yaml } from '@codemirror/lang-yaml';
+import { markdown } from '@codemirror/lang-markdown';
+import { python } from '@codemirror/lang-python';
+import { sql } from '@codemirror/lang-sql';
+import { xml } from '@codemirror/lang-xml';
 import { GitApiService } from '../../core/services/git-api.service';
 import { RepoStore } from '../../core/state/repo.store';
 
@@ -60,7 +74,7 @@ const EXT_TO_LANG: Record<string, string> = {
 @Component({
   selector: 'app-diff-viewer',
   standalone: true,
-  imports: [CommonModule, FormsModule, LucideAngularModule],
+  imports: [CommonModule, LucideAngularModule],
   template: `
     @if (store.activeDiff(); as diff) {
       <div class="diff-overlay">
@@ -98,13 +112,7 @@ const EXT_TO_LANG: Record<string, string> = {
 
         @if (editing()) {
           <div class="editor-wrap">
-            <textarea
-              class="file-editor"
-              [ngModel]="editContent()"
-              (ngModelChange)="editContent.set($event)"
-              (keydown)="onEditorKeydown($event, diff.path, diff.staged)"
-              spellcheck="false"
-            ></textarea>
+            <div #cmHost class="cm-host"></div>
           </div>
         } @else {
           <div class="diff-body">
@@ -217,20 +225,32 @@ const EXT_TO_LANG: Record<string, string> = {
       flex: 1;
       display: flex;
       min-height: 0;
-      padding: 10px 12px;
+      overflow: hidden;
     }
-    .file-editor {
+    .cm-host {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      overflow: hidden;
+    }
+    :host ::ng-deep .cm-editor {
       flex: 1;
       width: 100%;
       height: 100%;
-      resize: none;
-      padding: 12px 14px;
       font-family: var(--font-mono);
       font-size: 12.5px;
+      background: var(--bg-app);
+    }
+    :host ::ng-deep .cm-scroller {
+      overflow: auto;
+      font-family: var(--font-mono);
       line-height: 1.55;
-      tab-size: 2;
-      background: rgba(0, 0, 0, 0.28);
-      border-radius: 8px;
+    }
+    :host ::ng-deep .cm-gutters {
+      background: var(--bg-bar);
+      border-right: 1px solid rgba(255, 255, 255, 0.06);
+      color: var(--text-muted);
     }
     .view-switch {
       display: flex;
@@ -355,7 +375,7 @@ const EXT_TO_LANG: Record<string, string> = {
     }
   `]
 })
-export class DiffViewerComponent {
+export class DiffViewerComponent implements OnDestroy {
   readonly store = inject(RepoStore);
   private readonly api = inject(GitApiService);
   private readonly sanitizer = inject(DomSanitizer);
@@ -365,11 +385,21 @@ export class DiffViewerComponent {
   readonly editContent = signal('');
   readonly saving = signal(false);
   private loadedPath: string | null = null;
+  private editorView: EditorView | null = null;
+
+  @ViewChild('cmHost') set cmHostRef(el: ElementRef<HTMLDivElement> | undefined) {
+    if (el && this.editing() && !this.editorView) {
+      this.mountCodeMirror(el.nativeElement);
+    } else if (!el && this.editorView) {
+      this.destroyCodeMirror();
+    }
+  }
 
   constructor() {
     effect(() => {
       const diff = this.store.activeDiff();
       if (!diff || diff.path !== this.loadedPath) {
+        this.destroyCodeMirror();
         this.editing.set(false);
         this.loadedPath = diff?.path ?? null;
       }
@@ -381,6 +411,7 @@ export class DiffViewerComponent {
     if (!id) return;
     try {
       const file = await firstValueFrom(this.api.getWorkingFile(id, path));
+      this.destroyCodeMirror();
       this.editContent.set(file.content);
       this.editing.set(true);
     } catch (err: any) {
@@ -389,15 +420,18 @@ export class DiffViewerComponent {
   }
 
   cancelEdit(): void {
+    this.destroyCodeMirror();
     this.editing.set(false);
   }
 
   async saveEdit(path: string, staged?: boolean): Promise<void> {
     const id = this.store.activeTabId();
     if (!id || this.saving()) return;
+    const latest = this.editorView ? this.editorView.state.doc.toString() : this.editContent();
     this.saving.set(true);
     try {
-      await firstValueFrom(this.api.saveWorkingFile(id, path, this.editContent()));
+      await firstValueFrom(this.api.saveWorkingFile(id, path, latest));
+      this.destroyCodeMirror();
       this.editing.set(false);
       await this.store.refreshActiveRepo(false);
       await this.store.openWorkingDiff(path, Boolean(staged));
@@ -409,24 +443,80 @@ export class DiffViewerComponent {
     }
   }
 
-  onEditorKeydown(event: KeyboardEvent, path: string, staged?: boolean): void {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-      event.preventDefault();
-      this.saveEdit(path, staged);
-      return;
+  private mountCodeMirror(host: HTMLDivElement): void {
+    const diff = this.store.activeDiff();
+    if (!diff) return;
+
+    const extensions: Extension[] = [
+      basicSetup,
+      oneDark,
+      keymap.of([
+        indentWithTab,
+        {
+          key: 'Mod-s',
+          run: () => {
+            const cur = this.store.activeDiff();
+            if (cur) {
+              this.saveEdit(cur.path, cur.staged);
+            }
+            return true;
+          }
+        }
+      ]),
+      EditorView.updateListener.of(update => {
+        if (update.docChanged) {
+          this.editContent.set(update.state.doc.toString());
+        }
+      })
+    ];
+
+    const langExt = this.codeMirrorLang(diff.path);
+    if (langExt) {
+      extensions.push(langExt);
     }
-    if (event.key === 'Tab') {
-      event.preventDefault();
-      const ta = event.target as HTMLTextAreaElement;
-      const start = ta.selectionStart;
-      const end = ta.selectionEnd;
-      const val = this.editContent();
-      const next = val.slice(0, start) + '  ' + val.slice(end);
-      this.editContent.set(next);
-      setTimeout(() => {
-        ta.selectionStart = ta.selectionEnd = start + 2;
-      }, 0);
+
+    this.editorView = new EditorView({
+      state: EditorState.create({
+        doc: this.editContent(),
+        extensions
+      }),
+      parent: host
+    });
+    setTimeout(() => this.editorView?.focus(), 0);
+  }
+
+  private destroyCodeMirror(): void {
+    if (this.editorView) {
+      this.editorView.destroy();
+      this.editorView = null;
     }
+  }
+
+  private codeMirrorLang(path: string): Extension | null {
+    const ext = path.split('.').pop()?.toLowerCase();
+    switch (ext) {
+      case 'java': return java();
+      case 'ts': return javascript({ typescript: true });
+      case 'tsx': return javascript({ typescript: true, jsx: true });
+      case 'js': return javascript();
+      case 'jsx': return javascript({ jsx: true });
+      case 'html': return html();
+      case 'css':
+      case 'scss': return css();
+      case 'json': return json();
+      case 'yml':
+      case 'yaml': return yaml();
+      case 'md': return markdown();
+      case 'py': return python();
+      case 'sql': return sql();
+      case 'xml':
+      case 'svg': return xml();
+      default: return null;
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.destroyCodeMirror();
   }
 
   readonly hunks = computed<DiffHunk[]>(() => {
