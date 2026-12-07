@@ -15,11 +15,29 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
   template: `
     <div class="graph-container">
       <div class="graph-header">
-        <span class="col-graph">Graph</span>
-        <span class="col-msg">Commit Message & Refs</span>
-        <span class="col-author">Author</span>
-        <span class="col-date">Date</span>
-        <span class="col-sha">SHA</span>
+        <div class="col-cell col-branch" [style.width.px]="branchColWidth()">
+          <span>Branch / Tag</span>
+          <span class="col-resizer" (mousedown)="startResize($event, 'branch')" title="Drag to resize"></span>
+        </div>
+        <div class="col-cell col-graph" [style.width.px]="effectiveGraphWidth()">
+          <span>Graph</span>
+          <span class="col-resizer" (mousedown)="startResize($event, 'graph')" title="Drag to resize"></span>
+        </div>
+        <div class="col-cell col-msg">
+          <span>Commit Message</span>
+          <span class="col-resizer" (mousedown)="startResize($event, 'author-left')" title="Drag to resize"></span>
+        </div>
+        <div class="col-cell col-author" [style.width.px]="authorColWidth()">
+          <span>Author</span>
+          <span class="col-resizer" (mousedown)="startResize($event, 'author-right')" title="Drag to resize"></span>
+        </div>
+        <div class="col-cell col-date" [style.width.px]="dateColWidth()">
+          <span>Date</span>
+          <span class="col-resizer" (mousedown)="startResize($event, 'date')" title="Drag to resize"></span>
+        </div>
+        <div class="col-cell col-sha" [style.width.px]="shaColWidth()">
+          <span>SHA</span>
+        </div>
       </div>
 
       <div class="graph-scroll">
@@ -30,18 +48,20 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
             [class.selected]="store.selectedMode() === 'WIP'"
             (click)="store.selectWip()"
           >
-            <div class="lane-cell" [style.width.px]="graphWidth()">
-              <svg [attr.width]="graphWidth()" height="32">
+            <div class="refs-cell" [style.width.px]="branchColWidth()">
+              <span class="wip-badge">WIP</span>
+            </div>
+            <div class="lane-cell" [style.width.px]="effectiveGraphWidth()">
+              <svg [attr.width]="effectiveGraphWidth()" height="32">
                 <circle cx="16" cy="16" r="5" fill="none" stroke="#d29922" stroke-width="2" stroke-dasharray="2,2" />
               </svg>
             </div>
             <div class="msg-cell">
-              <span class="wip-badge">WIP</span>
               <span class="wip-text">// Work in progress ({{ store.wipCount() }} changed file{{ store.wipCount() === 1 ? '' : 's' }})</span>
             </div>
-            <div class="author-cell">Working Tree</div>
-            <div class="date-cell">Now</div>
-            <div class="sha-cell">-------</div>
+            <div class="author-cell" [style.width.px]="authorColWidth()">Working Tree</div>
+            <div class="date-cell" [style.width.px]="dateColWidth()">Now</div>
+            <div class="sha-cell" [style.width.px]="shaColWidth()">-------</div>
           </div>
         }
 
@@ -56,8 +76,54 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
             (dblclick)="onCommitDblClick(c)"
             (contextmenu)="openContextMenu($event, c)"
           >
-            <div class="lane-cell" [style.width.px]="graphWidth()">
-              <svg [attr.width]="graphWidth()" height="32">
+            <div
+              class="refs-cell"
+              [style.width.px]="branchColWidth()"
+              (mouseenter)="onRefsHover($event, c)"
+              (mouseleave)="scheduleRefsHoverClose()"
+            >
+              @if (c.refs.length > 0) {
+                @let layout = fitRefsLayout(c);
+                <div class="refs-chips">
+                  @for (ref of layout.visible; track ref.fullName) {
+                    <button
+                      type="button"
+                      class="ref-badge"
+                      [class.head-badge]="ref.head"
+                      [class.detached-head-badge]="ref.type === 'HEAD'"
+                      [class.local-badge]="ref.type === 'LOCAL_BRANCH'"
+                      [class.remote-badge]="ref.type === 'REMOTE_BRANCH'"
+                      [class.tag-badge]="ref.type === 'TAG'"
+                      (click)="openChipMenu($event, c, ref)"
+                      (contextmenu)="openChipMenu($event, c, ref)"
+                      (dblclick)="onRefBadgeDblClick($event, ref)"
+                      [title]="ref.name + ' — Click for actions, double-click to checkout'"
+                    >
+                      @if (ref.head) {
+                        <lucide-icon name="check" [size]="11" class="chip-icon"></lucide-icon>
+                      } @else if (ref.type === 'TAG') {
+                        <lucide-icon name="tag" [size]="10" class="chip-icon"></lucide-icon>
+                      } @else if (ref.type === 'REMOTE_BRANCH') {
+                        <lucide-icon name="cloud" [size]="10" class="chip-icon"></lucide-icon>
+                      } @else if (ref.type === 'LOCAL_BRANCH') {
+                        <lucide-icon name="git-branch" [size]="10" class="chip-icon"></lucide-icon>
+                      }
+                      <span class="ref-name">{{ ref.name }}</span>
+                    </button>
+                  }
+
+                  @if (layout.hiddenCount > 0) {
+                    <span class="ref-more-badge" [title]="c.refs.length + ' refs on this commit'">
+                      +{{ layout.hiddenCount }}
+                    </span>
+                  }
+                </div>
+                <span class="ref-connector" [style.background]="c.color"></span>
+              }
+            </div>
+
+            <div class="lane-cell" [style.width.px]="effectiveGraphWidth()">
+              <svg [attr.width]="effectiveGraphWidth()" height="32">
                 @for (pl of c.passingLanes; track pl.lane) {
                   <line
                     [attr.x1]="laneX(pl.lane)"
@@ -96,23 +162,6 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
             </div>
 
             <div class="msg-cell">
-              @for (ref of c.refs; track ref.fullName) {
-                <span
-                  class="ref-badge"
-                  [class.head-badge]="ref.head"
-                  [class.detached-head-badge]="ref.type === 'HEAD'"
-                  [class.local-badge]="ref.type === 'LOCAL_BRANCH'"
-                  [class.remote-badge]="ref.type === 'REMOTE_BRANCH'"
-                  [class.tag-badge]="ref.type === 'TAG'"
-                  (dblclick)="onRefBadgeDblClick($event, ref)"
-                  title="Double-click to checkout"
-                >
-                  @if (ref.head) {
-                    <span class="head-dot">●</span>
-                  }
-                  {{ ref.name }}
-                </span>
-              }
               <span class="commit-title" [title]="c.fullMessage">{{ c.message }}</span>
               <div class="row-actions" (click)="$event.stopPropagation()">
                 <button title="Create branch here" (click)="branchAtCommit(c)">
@@ -127,12 +176,12 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
               </div>
             </div>
 
-            <div class="author-cell" [title]="c.authorName + ' <' + c.authorEmail + '>'">
+            <div class="author-cell" [style.width.px]="authorColWidth()" [title]="c.authorName + ' <' + c.authorEmail + '>'">
               <app-author-avatar [name]="c.authorName" [email]="c.authorEmail" [size]="18" />
               <span class="author-name">{{ c.authorName }}</span>
             </div>
-            <div class="date-cell">{{ formatDate(c.timestamp) }}</div>
-            <div class="sha-cell">{{ c.shortSha }}</div>
+            <div class="date-cell" [style.width.px]="dateColWidth()">{{ formatDate(c.timestamp) }}</div>
+            <div class="sha-cell" [style.width.px]="shaColWidth()">{{ c.shortSha }}</div>
           </div>
         }
 
@@ -236,6 +285,98 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
           <button class="ctx-item" (click)="ctxCopyMessage(cm.commit.fullMessage)">Copy commit message</button>
         </div>
       }
+
+      @if (hoverRefs(); as hr) {
+        <div
+          class="refs-popover"
+          [style.left.px]="hr.x"
+          [style.top.px]="hr.y"
+          (mouseenter)="cancelRefsHoverClose()"
+          (mouseleave)="scheduleRefsHoverClose()"
+          (click)="$event.stopPropagation()"
+        >
+          @for (ref of orderedRefs(hr.commit); track ref.fullName) {
+            <button
+              type="button"
+              class="ref-badge popover-chip"
+              [class.head-badge]="ref.head"
+              [class.detached-head-badge]="ref.type === 'HEAD'"
+              [class.local-badge]="ref.type === 'LOCAL_BRANCH'"
+              [class.remote-badge]="ref.type === 'REMOTE_BRANCH'"
+              [class.tag-badge]="ref.type === 'TAG'"
+              (click)="openChipMenu($event, hr.commit, ref)"
+              (contextmenu)="openChipMenu($event, hr.commit, ref)"
+              (dblclick)="onRefBadgeDblClick($event, ref)"
+            >
+              @if (ref.head) {
+                <lucide-icon name="check" [size]="11" class="chip-icon"></lucide-icon>
+              } @else if (ref.type === 'TAG') {
+                <lucide-icon name="tag" [size]="10" class="chip-icon"></lucide-icon>
+              } @else if (ref.type === 'REMOTE_BRANCH') {
+                <lucide-icon name="cloud" [size]="10" class="chip-icon"></lucide-icon>
+              } @else if (ref.type === 'LOCAL_BRANCH') {
+                <lucide-icon name="git-branch" [size]="10" class="chip-icon"></lucide-icon>
+              }
+              <span class="ref-name">{{ ref.name }}</span>
+            </button>
+          }
+        </div>
+      }
+
+      @if (chipMenu(); as cm) {
+        <div
+          class="ctx-menu"
+          [style.left.px]="cm.x"
+          [style.top.px]="cm.y"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="ctx-chip-header">{{ cm.ref.name }}</div>
+          @if (cm.ref.type === 'LOCAL_BRANCH') {
+            @if (cm.ref.head) {
+              <button class="ctx-item" (click)="ctxPull()">Pull ({{ cm.ref.name }})</button>
+              <button class="ctx-item" (click)="ctxPush()">Push ({{ cm.ref.name }})</button>
+              <button class="ctx-item" (click)="ctxRenameBranch(cm.ref.name)">Rename {{ cm.ref.name }}</button>
+              <button class="ctx-item" (click)="ctxCopyText(cm.ref.name, 'branch name')">Copy branch name</button>
+            } @else {
+              <button class="ctx-item" (click)="ctxFastForward(cm.ref.name)">
+                Fast-forward {{ currentBranchName() }} to {{ cm.ref.name }}
+              </button>
+              <button class="ctx-item" (click)="ctxMergeBranch(cm.ref.name)">
+                Merge {{ cm.ref.name }} into {{ currentBranchName() }}
+              </button>
+              <button class="ctx-item" (click)="ctxRebaseBranch(cm.ref.name)">
+                Rebase {{ currentBranchName() }} onto {{ cm.ref.name }}
+              </button>
+              <button class="ctx-item" (click)="ctxCheckoutBranch(cm.ref.name)">Checkout {{ cm.ref.name }}</button>
+              <button class="ctx-item" (click)="ctxRenameBranch(cm.ref.name)">Rename {{ cm.ref.name }}</button>
+              <button class="ctx-item danger" (click)="ctxDeleteBranch(cm.ref.name)">Delete {{ cm.ref.name }}</button>
+              <button class="ctx-item" (click)="ctxCopyText(cm.ref.name, 'branch name')">Copy branch name</button>
+            }
+          } @else if (cm.ref.type === 'REMOTE_BRANCH') {
+            <button class="ctx-item" (click)="ctxFastForward(cm.ref.name)">
+              Fast-forward {{ currentBranchName() }} to {{ cm.ref.name }}
+            </button>
+            <button class="ctx-item" (click)="ctxMergeBranch(cm.ref.name)">
+              Merge {{ cm.ref.name }} into {{ currentBranchName() }}
+            </button>
+            <button class="ctx-item" (click)="ctxRebaseBranch(cm.ref.name)">
+              Rebase {{ currentBranchName() }} onto {{ cm.ref.name }}
+            </button>
+            <button class="ctx-item" (click)="ctxCheckoutRemote(cm.ref.name)">Checkout {{ cm.ref.name }}</button>
+            <button class="ctx-item danger" (click)="ctxDeleteRemoteBranch(cm.ref.name)">Delete {{ cm.ref.name }}</button>
+            <button class="ctx-item" (click)="ctxCopyText(cm.ref.name, 'branch name')">Copy branch name</button>
+          } @else if (cm.ref.type === 'TAG') {
+            <button class="ctx-item" (click)="ctxPushTag(cm.ref.name)">Push tag {{ cm.ref.name }} to origin</button>
+            <button class="ctx-item" (click)="ctxCheckoutTag(cm.ref.name)">Checkout tag {{ cm.ref.name }}</button>
+            <button class="ctx-item danger" (click)="ctxDeleteTag(cm.ref.name)">Delete tag {{ cm.ref.name }}</button>
+            <button class="ctx-item danger" (click)="ctxDeleteRemoteTag(cm.ref.name)">Delete tag {{ cm.ref.name }} on origin</button>
+            <button class="ctx-item" (click)="ctxCopyText(cm.ref.name, 'tag name')">Copy tag name</button>
+          } @else {
+            <button class="ctx-item" (click)="ctxBranchAtCommit(cm.commit)">Create branch here</button>
+            <button class="ctx-item" (click)="ctxCopySha(cm.commit.sha)">Copy commit SHA ({{ cm.commit.shortSha }})</button>
+          }
+        </div>
+      }
     </div>
   `,
   styles: [`
@@ -258,12 +399,51 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       border-bottom: 1px solid var(--border-color);
       gap: 8px;
       flex-shrink: 0;
+      user-select: none;
     }
-    .col-graph { width: 110px; }
-    .col-msg { flex: 1; }
-    .col-author { width: 165px; }
-    .col-date { width: 100px; }
-    .col-sha { width: 68px; text-align: right; }
+    .col-cell {
+      position: relative;
+      display: flex;
+      align-items: center;
+      height: 100%;
+      flex-shrink: 0;
+      min-width: 0;
+    }
+    .col-branch, .col-graph, .col-author, .col-date {
+      flex-shrink: 0;
+    }
+    .col-msg {
+      flex: 1;
+      min-width: 120px;
+    }
+    .col-sha {
+      justify-content: flex-end;
+      text-align: right;
+    }
+    .col-resizer {
+      position: absolute;
+      right: -7px;
+      top: 0;
+      bottom: 0;
+      width: 7px;
+      cursor: col-resize;
+      z-index: 2;
+    }
+    .col-resizer::after {
+      content: '';
+      position: absolute;
+      left: 3px;
+      top: 5px;
+      bottom: 5px;
+      width: 1px;
+      background: rgba(148, 163, 184, 0.16);
+      transition: background 0.12s ease, width 0.12s ease;
+    }
+    .col-resizer:hover::after {
+      width: 2px;
+      left: 2px;
+      background: var(--accent-blue);
+    }
 
     .graph-scroll {
       flex: 1;
@@ -295,6 +475,29 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     }
     .wip-row {
       background: rgba(210, 153, 34, 0.06);
+    }
+    .refs-cell {
+      flex-shrink: 0;
+      height: 32px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .refs-chips {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+    }
+    .ref-connector {
+      flex: 1;
+      min-width: 6px;
+      height: 1px;
+      opacity: 0.45;
     }
     .lane-cell {
       flex-shrink: 0;
@@ -331,12 +534,56 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     .ref-badge {
       font-size: 11px;
       font-weight: 600;
-      padding: 1px 7px;
-      border-radius: 10px;
-      flex-shrink: 0;
+      padding: 2px 7px;
+      border-radius: 5px;
+      flex-shrink: 1;
+      min-width: 0;
+      max-width: 100%;
       display: inline-flex;
       align-items: center;
       gap: 4px;
+      cursor: pointer;
+    }
+    .ref-badge:hover {
+      filter: brightness(1.16);
+    }
+    .ref-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ref-more-badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(148, 163, 184, 0.16);
+      color: var(--text-primary);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .refs-popover {
+      position: fixed;
+      z-index: 9995;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      padding: 6px;
+      border-radius: 8px;
+      background: var(--bg-panel-alt);
+      border: 1px solid var(--border-color);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+      max-width: 340px;
+    }
+    .popover-chip {
+      width: 100%;
+      justify-content: flex-start;
+    }
+    .chip-icon {
+      flex-shrink: 0;
+      opacity: 0.9;
     }
     .local-badge {
       background: rgba(63, 185, 80, 0.18);
@@ -436,9 +683,21 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       min-width: 240px;
       background: var(--bg-panel-alt);
       border: 1px solid var(--border-color);
-      border-radius: 6px;
+      border-radius: 8px;
       padding: 5px 0;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    .ctx-chip-header {
+      padding: 4px 12px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-color);
+      margin-bottom: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 280px;
     }
     .ctx-item {
       display: flex;
@@ -490,16 +749,139 @@ export class CommitGraphComponent {
   private readonly prompt = inject(PromptDialogService);
 
   readonly contextMenu = signal<{ x: number; y: number; commit: CommitNode } | null>(null);
+  readonly chipMenu = signal<{ x: number; y: number; commit: CommitNode; ref: RefBadge } | null>(null);
+  readonly hoverRefs = signal<{ x: number; y: number; commit: CommitNode } | null>(null);
+  private hoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+  readonly branchColWidth = signal(170);
+  readonly graphColWidth = signal<number | null>(null);
+  readonly authorColWidth = signal(165);
+  readonly dateColWidth = signal(100);
+  readonly shaColWidth = signal(68);
+  readonly effectiveGraphWidth = computed(() => this.graphColWidth() ?? this.graphWidth());
+
+  private resizingCol: {
+    col: 'branch' | 'graph' | 'author-left' | 'author-right' | 'date';
+    startX: number;
+    startWidth: number;
+  } | null = null;
 
   @HostListener('document:click')
   @HostListener('document:keydown.escape')
   closeContextMenu(): void {
     this.contextMenu.set(null);
+    this.chipMenu.set(null);
+    this.hoverRefs.set(null);
+  }
+
+  orderedRefs(c: CommitNode): RefBadge[] {
+    const score = (r: RefBadge) =>
+      r.head ? 0 :
+      r.type === 'LOCAL_BRANCH' ? 1 :
+      r.type === 'REMOTE_BRANCH' ? 2 :
+      r.type === 'TAG' ? 3 : 4;
+    return [...(c.refs || [])].sort((a, b) => score(a) - score(b));
+  }
+
+  fitRefsLayout(c: CommitNode): { visible: RefBadge[]; hiddenCount: number } {
+    const refs = this.orderedRefs(c);
+    if (refs.length <= 1) {
+      return { visible: refs, hiddenCount: 0 };
+    }
+    const available = this.branchColWidth() - 10;
+    const estimateWidth = (r: RefBadge) => 30 + Math.ceil(r.name.length * 6.8);
+    const visible: RefBadge[] = [refs[0]];
+    let used = estimateWidth(refs[0]);
+
+    for (let i = 1; i < refs.length; i++) {
+      const nextW = 4 + estimateWidth(refs[i]);
+      const remainingAfter = refs.length - 1 - i;
+      const moreBadgeReserve = remainingAfter > 0 ? 34 : 0;
+      if (used + nextW + moreBadgeReserve <= available) {
+        visible.push(refs[i]);
+        used += nextW;
+      } else {
+        break;
+      }
+    }
+    return { visible, hiddenCount: refs.length - visible.length };
+  }
+
+  onRefsHover(event: MouseEvent, commit: CommitNode): void {
+    this.cancelRefsHoverClose();
+    if (!commit.refs || this.fitRefsLayout(commit).hiddenCount === 0) {
+      this.hoverRefs.set(null);
+      return;
+    }
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const estHeight = commit.refs.length * 26 + 16;
+    const y = Math.min(rect.top, window.innerHeight - estHeight - 8);
+    this.hoverRefs.set({ x: rect.left, y: Math.max(8, y), commit });
+  }
+
+  scheduleRefsHoverClose(): void {
+    this.cancelRefsHoverClose();
+    this.hoverCloseTimer = setTimeout(() => {
+      this.hoverRefs.set(null);
+    }, 130);
+  }
+
+  cancelRefsHoverClose(): void {
+    if (this.hoverCloseTimer) {
+      clearTimeout(this.hoverCloseTimer);
+      this.hoverCloseTimer = null;
+    }
+  }
+
+  startResize(event: MouseEvent, col: 'branch' | 'graph' | 'author-left' | 'author-right' | 'date'): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const startWidth =
+      col === 'branch' ? this.branchColWidth() :
+      col === 'graph' ? this.effectiveGraphWidth() :
+      col === 'date' ? this.dateColWidth() :
+      this.authorColWidth();
+    this.resizingCol = { col, startX: event.clientX, startWidth };
+  }
+
+  @HostListener('document:mousemove', ['$event'])
+  onResizeMove(event: MouseEvent): void {
+    if (!this.resizingCol) return;
+    const dx = event.clientX - this.resizingCol.startX;
+    const { col, startWidth } = this.resizingCol;
+    if (col === 'branch') {
+      this.branchColWidth.set(Math.max(80, Math.min(460, startWidth + dx)));
+    } else if (col === 'graph') {
+      this.graphColWidth.set(Math.max(60, Math.min(420, startWidth + dx)));
+    } else if (col === 'author-left') {
+      this.authorColWidth.set(Math.max(80, Math.min(360, startWidth - dx)));
+    } else if (col === 'author-right') {
+      this.authorColWidth.set(Math.max(80, Math.min(360, startWidth + dx)));
+    } else if (col === 'date') {
+      this.dateColWidth.set(Math.max(65, Math.min(240, startWidth + dx)));
+    }
+  }
+
+  @HostListener('document:mouseup')
+  onResizeEnd(): void {
+    this.resizingCol = null;
+  }
+
+  openChipMenu(event: MouseEvent, commit: CommitNode, ref: RefBadge): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.contextMenu.set(null);
+    const menuWidth = 260;
+    const menuHeight = 280;
+    const x = Math.min(event.clientX, window.innerWidth - menuWidth);
+    const y = Math.min(event.clientY, window.innerHeight - menuHeight);
+    this.chipMenu.set({ x: Math.max(8, x), y: Math.max(8, y), commit, ref });
   }
 
   openContextMenu(event: MouseEvent, commit: CommitNode): void {
     event.preventDefault();
     event.stopPropagation();
+    this.chipMenu.set(null);
     const menuWidth = 260;
     const menuHeight = 360;
     const x = Math.min(event.clientX, window.innerWidth - menuWidth);

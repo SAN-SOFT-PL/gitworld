@@ -23,24 +23,33 @@ import org.eclipse.jgit.treewalk.EmptyTreeIterator;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 @Service
 public class GitRepositoryService {
 
+    private enum UndoKind { COMMIT, CHECKOUT, RESET_BRANCH }
+    private record UndoStep(String label, UndoKind kind, String beforeRef, String beforeSha, String afterRef, String afterSha) {}
+    public record UndoStateDto(boolean canUndo, boolean canRedo, String undoLabel, String redoLabel) {}
+
     private final WorkspaceService workspaceService;
     private final GraphLayoutBuilder graphLayoutBuilder;
     private final GitCliExecutor cli;
+    private final Map<String, Deque<UndoStep>> undoStacks = new ConcurrentHashMap<>();
+    private final Map<String, Deque<UndoStep>> redoStacks = new ConcurrentHashMap<>();
 
     public GitRepositoryService(
             WorkspaceService workspaceService,
@@ -304,10 +313,12 @@ public class GitRepositoryService {
         if (message == null || message.isBlank()) {
             return new GitCommandResult(false, "", "Commit message must not be empty", 1);
         }
-        if (amend) {
-            return cli.run(repoDir, "commit", "--amend", "-m", message);
-        }
-        return cli.run(repoDir, "commit", "-m", message);
+        String label = amend ? "Amend commit" : "Commit";
+        return runUndoable(repoId, label, UndoKind.COMMIT, () ->
+                amend
+                        ? cli.run(repoDir, "commit", "--amend", "-m", message)
+                        : cli.run(repoDir, "commit", "-m", message)
+        );
     }
 
     public String getLastCommitMessage(String repoId) {
@@ -317,7 +328,8 @@ public class GitRepositoryService {
     }
 
     public GitCommandResult checkout(String repoId, String target) {
-        return cli.run(workspaceService.requireRepoPath(repoId), "checkout", target);
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return runUndoable(repoId, "Checkout " + target, UndoKind.CHECKOUT, () -> cli.run(repoDir, "checkout", target));
     }
 
     public GitCommandResult checkoutRemoteBranch(String repoId, String remoteBranch, String newLocalName, boolean resetLocal) {
@@ -326,17 +338,18 @@ public class GitRepositoryService {
         String defaultLocal = slash > 0 ? remoteBranch.substring(slash + 1) : remoteBranch;
         String targetLocal = (newLocalName != null && !newLocalName.isBlank()) ? newLocalName.trim() : defaultLocal;
 
-        if (resetLocal) {
-            return cli.run(repoDir, "checkout", "-B", targetLocal, "--track", remoteBranch);
-        }
-        return cli.run(repoDir, "checkout", "-b", targetLocal, "--track", remoteBranch);
+        return runUndoable(repoId, "Checkout " + targetLocal, UndoKind.CHECKOUT, () ->
+                resetLocal
+                        ? cli.run(repoDir, "checkout", "-B", targetLocal, "--track", remoteBranch)
+                        : cli.run(repoDir, "checkout", "-b", targetLocal, "--track", remoteBranch)
+        );
     }
 
     public GitCommandResult createBranch(String repoId, String name, String startPoint, boolean checkout) {
         Path repoDir = workspaceService.requireRepoPath(repoId);
         String start = (startPoint == null || startPoint.isBlank()) ? "HEAD" : startPoint;
         if (checkout) {
-            return cli.run(repoDir, "checkout", "-b", name, start);
+            return runUndoable(repoId, "Create & checkout " + name, UndoKind.CHECKOUT, () -> cli.run(repoDir, "checkout", "-b", name, start));
         }
         return cli.run(repoDir, "branch", name, start);
     }
@@ -346,11 +359,13 @@ public class GitRepositoryService {
     }
 
     public GitCommandResult mergeBranch(String repoId, String branchName) {
-        return cli.run(workspaceService.requireRepoPath(repoId), "merge", branchName);
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return runUndoable(repoId, "Merge " + branchName, UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "merge", branchName));
     }
 
     public GitCommandResult fastForwardBranch(String repoId, String branchName) {
-        return cli.run(workspaceService.requireRepoPath(repoId), "merge", "--ff-only", branchName);
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return runUndoable(repoId, "Fast-forward to " + branchName, UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "merge", "--ff-only", branchName));
     }
 
     public GitCommandResult renameBranch(String repoId, String oldName, String newName) {
@@ -368,24 +383,113 @@ public class GitRepositoryService {
     }
 
     public GitCommandResult rebaseBranch(String repoId, String branchName) {
-        return cli.run(workspaceService.requireRepoPath(repoId), "rebase", branchName);
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return runUndoable(repoId, "Rebase onto " + branchName, UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "rebase", branchName));
     }
 
     public GitCommandResult cherryPick(String repoId, String sha) {
-        return cli.run(workspaceService.requireRepoPath(repoId), "cherry-pick", sha);
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return runUndoable(repoId, "Cherry-pick", UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "cherry-pick", sha));
     }
 
     public GitCommandResult revertCommit(String repoId, String sha) {
-        return cli.run(workspaceService.requireRepoPath(repoId), "revert", "--no-edit", sha);
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return runUndoable(repoId, "Revert commit", UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "revert", "--no-edit", sha));
     }
 
     public GitCommandResult resetToCommit(String repoId, String sha, String mode) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
         String safeMode = switch (mode == null ? "mixed" : mode.toLowerCase()) {
             case "soft" -> "--soft";
             case "hard" -> "--hard";
             default -> "--mixed";
         };
-        return cli.run(workspaceService.requireRepoPath(repoId), "reset", safeMode, sha);
+        return runUndoable(repoId, "Reset " + safeMode, UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "reset", safeMode, sha));
+    }
+
+    public UndoStateDto getUndoState(String repoId) {
+        Deque<UndoStep> u = undoStacks.get(repoId);
+        Deque<UndoStep> r = redoStacks.get(repoId);
+        UndoStep topU = u != null ? u.peekFirst() : null;
+        UndoStep topR = r != null ? r.peekFirst() : null;
+        return new UndoStateDto(
+                topU != null,
+                topR != null,
+                topU != null ? topU.label() : "",
+                topR != null ? topR.label() : ""
+        );
+    }
+
+    public GitCommandResult undo(String repoId) {
+        Deque<UndoStep> u = undoStacks.computeIfAbsent(repoId, k -> new ArrayDeque<>());
+        UndoStep step = u.pollFirst();
+        if (step == null) {
+            return new GitCommandResult(false, "", "Nothing to undo", 1);
+        }
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = switch (step.kind()) {
+            case COMMIT -> cli.run(repoDir, "reset", "--soft", step.beforeSha());
+            case CHECKOUT -> cli.run(repoDir, "checkout", step.beforeRef());
+            case RESET_BRANCH -> cli.run(repoDir, "reset", "--hard", step.beforeSha());
+        };
+        if (res.success()) {
+            redoStacks.computeIfAbsent(repoId, k -> new ArrayDeque<>()).addFirst(step);
+            return new GitCommandResult(true, "Undid: " + step.label(), res.stderr(), 0);
+        }
+        u.addFirst(step);
+        return res;
+    }
+
+    public GitCommandResult redo(String repoId) {
+        Deque<UndoStep> r = redoStacks.computeIfAbsent(repoId, k -> new ArrayDeque<>());
+        UndoStep step = r.pollFirst();
+        if (step == null) {
+            return new GitCommandResult(false, "", "Nothing to redo", 1);
+        }
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = switch (step.kind()) {
+            case COMMIT, RESET_BRANCH -> cli.run(repoDir, "reset", "--hard", step.afterSha());
+            case CHECKOUT -> cli.run(repoDir, "checkout", step.afterRef());
+        };
+        if (res.success()) {
+            undoStacks.computeIfAbsent(repoId, k -> new ArrayDeque<>()).addFirst(step);
+            return new GitCommandResult(true, "Redid: " + step.label(), res.stderr(), 0);
+        }
+        r.addFirst(step);
+        return res;
+    }
+
+    private GitCommandResult runUndoable(String repoId, String label, UndoKind kind, Supplier<GitCommandResult> action) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        String beforeSha = currentHeadSha(repoDir);
+        String beforeRef = currentHeadRef(repoDir, beforeSha);
+        GitCommandResult res = action.get();
+        if (res.success() && !beforeSha.isBlank()) {
+            String afterSha = currentHeadSha(repoDir);
+            String afterRef = currentHeadRef(repoDir, afterSha);
+            if (!beforeSha.equals(afterSha) || !beforeRef.equals(afterRef)) {
+                Deque<UndoStep> u = undoStacks.computeIfAbsent(repoId, k -> new ArrayDeque<>());
+                u.addFirst(new UndoStep(label, kind, beforeRef, beforeSha, afterRef, afterSha));
+                while (u.size() > 25) {
+                    u.removeLast();
+                }
+                redoStacks.computeIfAbsent(repoId, k -> new ArrayDeque<>()).clear();
+            }
+        }
+        return res;
+    }
+
+    private String currentHeadSha(Path repoDir) {
+        GitCommandResult res = cli.run(repoDir, "rev-parse", "HEAD");
+        return res.success() ? res.stdout().trim() : "";
+    }
+
+    private String currentHeadRef(Path repoDir, String fallbackSha) {
+        GitCommandResult res = cli.run(repoDir, "symbolic-ref", "--short", "HEAD");
+        if (res.success() && !res.stdout().isBlank()) {
+            return res.stdout().trim();
+        }
+        return fallbackSha;
     }
 
     public GitCommandResult addRemote(String repoId, String name, String url) {

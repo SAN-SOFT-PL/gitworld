@@ -38,6 +38,12 @@ export class RepoStore {
 
   readonly activeDiff = signal<{ path: string; content: string; editable?: boolean; staged?: boolean } | null>(null);
   readonly pushForcePrompt = signal<{ branch: string } | null>(null);
+  readonly undoState = signal<{ canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string }>({
+    canUndo: false,
+    canRedo: false,
+    undoLabel: '',
+    redoLabel: ''
+  });
   readonly busyAction = signal<string | null>(null);
   readonly toast = signal<ToastNotice | null>(null);
   readonly terminalOpen = signal(false);
@@ -173,10 +179,11 @@ export class RepoStore {
     const id = this.activeTabId();
     if (!id) return;
 
-    const [graphRes, statusRes, refsRes] = await Promise.all([
+    const [graphRes, statusRes, refsRes, undoRes] = await Promise.all([
       firstValueFrom(this.api.getGraph(id, 0, resetGraph ? 500 : Math.max(500, this.commits().length))),
       firstValueFrom(this.api.getStatus(id)),
-      firstValueFrom(this.api.getRefs(id))
+      firstValueFrom(this.api.getRefs(id)),
+      firstValueFrom(this.api.getUndoState(id)).catch(() => ({ canUndo: false, canRedo: false, undoLabel: '', redoLabel: '' }))
     ]);
 
     this.commits.set(graphRes.commits);
@@ -185,6 +192,7 @@ export class RepoStore {
     this.headSha.set(graphRes.headSha);
     this.status.set(statusRes);
     this.refs.set(refsRes);
+    this.undoState.set(undoRes);
 
     // Update current tab badge
     this.tabs.update(list =>
@@ -273,6 +281,14 @@ export class RepoStore {
 
   closeDiff(): void {
     this.activeDiff.set(null);
+  }
+
+  async undo(): Promise<void> {
+    await this.runGitAction('Undo', id => firstValueFrom(this.api.undo(id)));
+  }
+
+  async redo(): Promise<void> {
+    await this.runGitAction('Redo', id => firstValueFrom(this.api.redo(id)));
   }
 
   async pushActiveRepo(force = false): Promise<void> {

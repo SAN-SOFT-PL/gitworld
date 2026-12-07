@@ -34,6 +34,28 @@ type PullMode = 'fetch' | 'ff-possible' | 'ff-only' | 'rebase';
 
       <!-- CENTER STACKED TOOLBAR BUTTONS -->
       <div class="actions">
+        <button
+          class="gk-btn"
+          [disabled]="!canRun() || !store.undoState().canUndo"
+          (click)="store.undo()"
+          [title]="store.undoState().undoLabel ? 'Undo: ' + store.undoState().undoLabel : 'Nothing to undo'"
+        >
+          <span class="gk-label">Undo</span>
+          <lucide-icon name="undo-2" [size]="16"></lucide-icon>
+        </button>
+
+        <button
+          class="gk-btn"
+          [disabled]="!canRun() || !store.undoState().canRedo"
+          (click)="store.redo()"
+          [title]="store.undoState().redoLabel ? 'Redo: ' + store.undoState().redoLabel : 'Nothing to redo'"
+        >
+          <span class="gk-label">Redo</span>
+          <lucide-icon name="redo-2" [size]="16"></lucide-icon>
+        </button>
+
+        <div class="gk-sep"></div>
+
         <div class="split-group" (click)="$event.stopPropagation()">
           <button
             class="gk-btn"
@@ -285,6 +307,12 @@ type PullMode = 'fetch' | 'ff-possible' | 'ff-only' | 'rebase';
     .gk-btn:disabled {
       opacity: 0.4;
       cursor: not-allowed;
+    }
+    .gk-sep {
+      width: 1px;
+      height: 22px;
+      background: var(--border-color);
+      margin: 0 4px;
     }
     .gk-btn.active-btn {
       background: rgba(63, 185, 80, 0.16);

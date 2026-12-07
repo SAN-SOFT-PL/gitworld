@@ -18,16 +18,16 @@
             <app-commit-graph />
           </div>
         }
+
+        @if (store.terminalOpen()) {
+          <app-terminal-drawer />
+        }
       </main>
 
       <aside class="right-pane">
         <app-right-sidebar />
       </aside>
     </div>
-
-    @if (store.terminalOpen()) {
-      <app-terminal-drawer />
-    }
   } @else {
     <div class="empty-workspace">
       <div class="welcome-card">

@@ -26,6 +26,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Search,
@@ -34,6 +35,7 @@ import {
   Tag,
   Terminal,
   Trash2,
+  Undo2,
   User,
   X
 } from 'lucide-angular';
@@ -68,6 +70,7 @@ export const appConfig: ApplicationConfig = {
         Minus,
         Pencil,
         Plus,
+        Redo2,
         RefreshCw,
         RotateCcw,
         Search,
@@ -76,6 +79,7 @@ export const appConfig: ApplicationConfig = {
         Tag,
         Terminal,
         Trash2,
+        Undo2,
         User,
         X
       })

@@ -386,6 +386,21 @@ export class GitApiService {
     return this.http.post<{ cancelled: boolean }>(this.url(`/api/repos/${repoId}/cancel`), {}, { headers: this.headers() });
   }
 
+  getUndoState(repoId: string): Observable<{ canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string }> {
+    return this.http.get<{ canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string }>(
+      this.url(`/api/repos/${repoId}/undo-state`),
+      { headers: this.headers() }
+    );
+  }
+
+  undo(repoId: string): Observable<GitCommandResult> {
+    return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/undo`), {}, { headers: this.headers() });
+  }
+
+  redo(repoId: string): Observable<GitCommandResult> {
+    return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/redo`), {}, { headers: this.headers() });
+  }
+
   stash(repoId: string, message = '', includeUntracked = false): Observable<GitCommandResult> {
     return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/stash`), { message, includeUntracked }, { headers: this.headers() });
   }
