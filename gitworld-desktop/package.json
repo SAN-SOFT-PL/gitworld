@@ -1,9 +1,10 @@
 {
   "name": "gitworld-desktop",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "GitWorld Desktop - Modern Git Client",
   "homepage": "https://github.com/SAN-SOFT-PL/gitworld",
   "author": "Marek Bury <marek.bury@san-soft.pl>",
+  "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -33,6 +34,10 @@
       {
         "from": "resources/jre",
         "to": "jre"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "LICENSE"
       }
     ],
     "linux": {

@@ -63,11 +63,11 @@ mvn clean package
 ```
 
 Build outputs:
-- Backend executable JAR: `gitworld-backend/target/gitworld-backend-1.0.0.jar`
+- Backend executable JAR: `gitworld-backend/target/gitworld-backend-1.0.2.jar`
 - Desktop bundle: `gitworld-desktop/dist/`
 
 ```bash
-./gitworld-desktop/dist/GitWorld-1.0.0.AppImage
+./gitworld-desktop/dist/GitWorld-1.0.2.AppImage
 ```
 
 ### Development Mode
