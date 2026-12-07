@@ -16,5 +16,6 @@ out/
 *.exe
 *.zip
 gitworld-desktop/resources/backend/
+gitworld-desktop/resources/jre/
 gitworld-frontend/dist/
 gitworld-desktop/dist/

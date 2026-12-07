@@ -66,6 +66,22 @@ function waitForBackend(port, timeoutMs = 30000) {
   });
 }
 
+function findJavaBin() {
+  const javaExe = process.platform === 'win32' ? 'java.exe' : 'java';
+  const candidates = [
+    path.join(process.resourcesPath || '', 'jre', 'bin', javaExe),
+    path.join(__dirname, 'resources', 'jre', 'bin', javaExe),
+    process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', javaExe) : ''
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return javaExe;
+}
+
 async function startBackend() {
   if (process.env.GITWORLD_DEV_URL) {
     return;
@@ -75,7 +91,7 @@ async function startBackend() {
     throw new Error('Could not find gitworld-backend JAR. Run mvn package first.');
   }
   backendPort = await getFreePort();
-  const javaBin = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'java') : 'java';
+  const javaBin = findJavaBin();
 
   backendProcess = spawn(javaBin, [
     '-jar', jarPath,

@@ -19,7 +19,8 @@
       "main.js",
       "preload.js",
       "package.json",
-      "build/icon.png"
+      "build/icon.png",
+      "build/icons/**/*"
     ],
     "extraResources": [
       {
@@ -28,14 +29,25 @@
         "filter": [
           "*.jar"
         ]
+      },
+      {
+        "from": "resources/jre",
+        "to": "jre"
       }
     ],
     "linux": {
       "target": [
         "AppImage",
-        "dir"
+        "deb"
       ],
-      "category": "Development"
+      "icon": "build/icons",
+      "category": "Development",
+      "desktop": {
+        "entry": {
+          "Name": "GitWorld",
+          "StartupWMClass": "gitworld-desktop"
+        }
+      }
     },
     "win": {
       "target": [
