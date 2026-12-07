@@ -1,0 +1,56 @@
+{
+  "name": "gitworld-desktop",
+  "version": "1.0.0",
+  "description": "GitWorld Desktop - Modern Git Client",
+  "homepage": "https://github.com/SAN-SOFT-PL/gitworld",
+  "author": "Marek Bury <marek.bury@san-soft.pl>",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --linux AppImage dir"
+  },
+  "build": {
+    "appId": "com.gitworld.desktop",
+    "productName": "GitWorld",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/backend",
+        "to": "backend",
+        "filter": [
+          "*.jar"
+        ]
+      }
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "dir"
+      ],
+      "category": "Development"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ]
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  }
+}

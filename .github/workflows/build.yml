@@ -1,0 +1,101 @@
+name: Build & Release GitWorld Desktop
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os-name }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os-name: linux
+            runner: ubuntu-latest
+            electron-cmd: npx electron-builder --linux AppImage deb --publish never
+          - os-name: macos
+            runner: macos-latest
+            electron-cmd: npx electron-builder --mac dmg zip --publish never
+          - os-name: windows
+            runner: windows-latest
+            electron-cmd: npx electron-builder --win nsis portable --publish never
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install & build Angular frontend
+        working-directory: gitworld-frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Test & package Spring Boot backend
+        run: mvn -B -pl gitworld-backend clean package
+
+      - name: Stage backend JAR for Electron
+        shell: bash
+        run: |
+          mkdir -p gitworld-desktop/resources/backend
+          rm -f gitworld-desktop/resources/backend/*.jar
+          cp gitworld-backend/target/gitworld-backend-*.jar gitworld-desktop/resources/backend/
+          rm -f gitworld-desktop/resources/backend/*.original
+
+      - name: Install Electron dependencies & build ${{ matrix.os-name }} package
+        working-directory: gitworld-desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          npm ci
+          ${{ matrix.electron-cmd }}
+
+      - name: Upload ${{ matrix.os-name }} artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitworld-${{ matrix.os-name }}
+          path: |
+            gitworld-desktop/dist/*.AppImage
+            gitworld-desktop/dist/*.deb
+            gitworld-desktop/dist/*.dmg
+            gitworld-desktop/dist/*.zip
+            gitworld-desktop/dist/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-artifacts/*

@@ -1,0 +1,555 @@
+import { Component, computed, effect, inject, signal } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import { firstValueFrom } from 'rxjs';
+import { LucideAngularModule } from 'lucide-angular';
+import hljs from 'highlight.js/lib/common';
+import { GitApiService } from '../../core/services/git-api.service';
+import { RepoStore } from '../../core/state/repo.store';
+
+interface DiffRow {
+  oldNum: number | null;
+  newNum: number | null;
+  sign: '+' | '-' | ' ';
+  kind: 'add' | 'del' | 'ctx';
+  html: SafeHtml;
+}
+
+interface DiffHunk {
+  header: string;
+  rows: DiffRow[];
+}
+
+interface SplitRow {
+  leftNum: number | null;
+  leftKind: 'del' | 'ctx' | 'empty';
+  leftHtml: SafeHtml;
+  rightNum: number | null;
+  rightKind: 'add' | 'ctx' | 'empty';
+  rightHtml: SafeHtml;
+}
+
+interface SplitHunk {
+  header: string;
+  rows: SplitRow[];
+}
+
+const EXT_TO_LANG: Record<string, string> = {
+  java: 'java',
+  ts: 'typescript',
+  tsx: 'typescript',
+  js: 'javascript',
+  jsx: 'javascript',
+  html: 'xml',
+  xml: 'xml',
+  svg: 'xml',
+  scss: 'scss',
+  css: 'css',
+  json: 'json',
+  yml: 'yaml',
+  yaml: 'yaml',
+  md: 'markdown',
+  py: 'python',
+  sh: 'bash',
+  bash: 'bash',
+  sql: 'sql',
+  properties: 'ini'
+};
+
+@Component({
+  selector: 'app-diff-viewer',
+  standalone: true,
+  imports: [CommonModule, FormsModule, LucideAngularModule],
+  template: `
+    @if (store.activeDiff(); as diff) {
+      <div class="diff-overlay">
+        <div class="diff-header">
+          <div class="diff-title">
+            <lucide-icon name="file-code" [size]="15" class="file-icon"></lucide-icon>
+            <span class="diff-path">{{ diff.path }}</span>
+          </div>
+          <div class="diff-controls">
+            @if (diff.editable && !editing()) {
+              <button class="edit-btn" (click)="enterEdit(diff.path)" title="Edit working file">
+                <lucide-icon name="pencil" [size]="12"></lucide-icon>
+                <span>Edit</span>
+              </button>
+            }
+            @if (editing()) {
+              <button class="edit-btn cancel" [disabled]="saving()" (click)="cancelEdit()">
+                Cancel
+              </button>
+              <button class="edit-btn save" [disabled]="saving()" (click)="saveEdit(diff.path, diff.staged)">
+                <lucide-icon name="check" [size]="12"></lucide-icon>
+                <span>{{ saving() ? 'Saving...' : 'Save' }}</span>
+              </button>
+            } @else {
+              <div class="view-switch">
+                <button [class.active]="mode() === 'inline'" (click)="mode.set('inline')">Inline</button>
+                <button [class.active]="mode() === 'split'" (click)="mode.set('split')">Split</button>
+              </div>
+            }
+            <button class="close-diff" (click)="store.closeDiff()" title="Close diff">
+              <lucide-icon name="x" [size]="14"></lucide-icon>
+            </button>
+          </div>
+        </div>
+
+        @if (editing()) {
+          <div class="editor-wrap">
+            <textarea
+              class="file-editor"
+              [ngModel]="editContent()"
+              (ngModelChange)="editContent.set($event)"
+              (keydown)="onEditorKeydown($event, diff.path, diff.staged)"
+              spellcheck="false"
+            ></textarea>
+          </div>
+        } @else {
+          <div class="diff-body">
+          @if (hunks().length === 0) {
+            <div class="empty-diff">(No textual diff available)</div>
+          } @else if (mode() === 'inline') {
+            @for (hunk of hunks(); track $index) {
+              <div class="hunk-block">
+                <div class="hunk-header">{{ hunk.header }}</div>
+                @for (row of hunk.rows; track $index) {
+                  <div class="diff-row" [class]="row.kind">
+                    <span class="ln old-ln">{{ row.oldNum ?? '' }}</span>
+                    <span class="ln new-ln">{{ row.newNum ?? '' }}</span>
+                    <span class="sign-col">{{ row.sign }}</span>
+                    <code class="code-col" [innerHTML]="row.html"></code>
+                  </div>
+                }
+              </div>
+            }
+          } @else {
+            @for (hunk of splitHunks(); track $index) {
+              <div class="hunk-block">
+                <div class="hunk-header">{{ hunk.header }}</div>
+                @for (row of hunk.rows; track $index) {
+                  <div class="split-row">
+                    <div class="split-half" [class]="row.leftKind">
+                      <span class="ln">{{ row.leftNum ?? '' }}</span>
+                      <span class="sign-col">{{ row.leftKind === 'del' ? '-' : '' }}</span>
+                      <code class="code-col" [innerHTML]="row.leftHtml"></code>
+                    </div>
+                    <div class="split-half right-half" [class]="row.rightKind">
+                      <span class="ln">{{ row.rightNum ?? '' }}</span>
+                      <span class="sign-col">{{ row.rightKind === 'add' ? '+' : '' }}</span>
+                      <code class="code-col" [innerHTML]="row.rightHtml"></code>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          }
+          </div>
+        }
+      </div>
+    }
+  `,
+  styles: [`
+    .diff-overlay {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      background: var(--bg-app);
+    }
+    .diff-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 36px;
+      padding: 0 12px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border-color);
+      flex-shrink: 0;
+    }
+    .diff-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .diff-path {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .diff-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .edit-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-primary);
+    }
+    .edit-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.12);
+    }
+    .edit-btn.save {
+      background: var(--accent-blue);
+      color: #09101c;
+      font-weight: 700;
+    }
+    .edit-btn.save:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+    .edit-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .editor-wrap {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      padding: 10px 12px;
+    }
+    .file-editor {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      resize: none;
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      tab-size: 2;
+      background: rgba(0, 0, 0, 0.28);
+      border-radius: 8px;
+    }
+    .view-switch {
+      display: flex;
+      background: var(--bg-app);
+      border: 1px solid var(--border-color);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    .view-switch button {
+      padding: 3px 10px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+    .view-switch button.active {
+      background: var(--bg-active);
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+    .close-diff {
+      width: 26px;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      border-radius: 5px;
+      color: var(--text-secondary);
+    }
+    .close-diff:hover {
+      background: rgba(248, 81, 73, 0.2);
+      color: var(--accent-red);
+    }
+    .diff-body {
+      flex: 1;
+      overflow: auto;
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      user-select: text;
+    }
+    .hunk-block {
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      overflow: hidden;
+      margin-bottom: 14px;
+      background: var(--bg-panel);
+    }
+    .hunk-header {
+      padding: 4px 12px;
+      background: rgba(88, 166, 255, 0.1);
+      border-bottom: 1px solid var(--border-color);
+      color: var(--accent-blue);
+      font-size: 11.5px;
+    }
+    .diff-row {
+      display: flex;
+      align-items: stretch;
+      min-height: 20px;
+    }
+    .diff-row.add {
+      background: rgba(46, 160, 67, 0.14);
+    }
+    .diff-row.del {
+      background: rgba(248, 81, 73, 0.14);
+    }
+    .diff-row.ctx:hover, .split-row:hover {
+      background: rgba(255, 255, 255, 0.025);
+    }
+    .ln {
+      width: 44px;
+      padding: 0 6px;
+      text-align: right;
+      color: var(--text-muted);
+      background: rgba(0, 0, 0, 0.18);
+      border-right: 1px solid rgba(255, 255, 255, 0.04);
+      flex-shrink: 0;
+      user-select: none;
+      font-size: 11px;
+    }
+    .sign-col {
+      width: 20px;
+      text-align: center;
+      flex-shrink: 0;
+      user-select: none;
+      font-weight: 700;
+    }
+    .diff-row.add .sign-col, .split-half.add .sign-col { color: var(--accent); }
+    .diff-row.del .sign-col, .split-half.del .sign-col { color: var(--accent-red); }
+    .code-col {
+      flex: 1;
+      padding: 0 10px 0 4px;
+      white-space: pre;
+      font-family: inherit;
+    }
+    .split-row {
+      display: flex;
+      width: 100%;
+    }
+    .split-half {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      overflow-x: auto;
+    }
+    .right-half {
+      border-left: 1px solid var(--border-color);
+    }
+    .split-half.add {
+      background: rgba(46, 160, 67, 0.14);
+    }
+    .split-half.del {
+      background: rgba(248, 81, 73, 0.14);
+    }
+    .split-half.empty {
+      background: rgba(0, 0, 0, 0.14);
+    }
+    .empty-diff {
+      padding: 28px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+  `]
+})
+export class DiffViewerComponent {
+  readonly store = inject(RepoStore);
+  private readonly api = inject(GitApiService);
+  private readonly sanitizer = inject(DomSanitizer);
+
+  readonly mode = signal<'inline' | 'split'>('inline');
+  readonly editing = signal(false);
+  readonly editContent = signal('');
+  readonly saving = signal(false);
+  private loadedPath: string | null = null;
+
+  constructor() {
+    effect(() => {
+      const diff = this.store.activeDiff();
+      if (!diff || diff.path !== this.loadedPath) {
+        this.editing.set(false);
+        this.loadedPath = diff?.path ?? null;
+      }
+    });
+  }
+
+  async enterEdit(path: string): Promise<void> {
+    const id = this.store.activeTabId();
+    if (!id) return;
+    try {
+      const file = await firstValueFrom(this.api.getWorkingFile(id, path));
+      this.editContent.set(file.content);
+      this.editing.set(true);
+    } catch (err: any) {
+      this.store.showToast('error', err?.error?.error || `Cannot open ${path} for editing`);
+    }
+  }
+
+  cancelEdit(): void {
+    this.editing.set(false);
+  }
+
+  async saveEdit(path: string, staged?: boolean): Promise<void> {
+    const id = this.store.activeTabId();
+    if (!id || this.saving()) return;
+    this.saving.set(true);
+    try {
+      await firstValueFrom(this.api.saveWorkingFile(id, path, this.editContent()));
+      this.editing.set(false);
+      await this.store.refreshActiveRepo(false);
+      await this.store.openWorkingDiff(path, Boolean(staged));
+      this.store.showToast('success', `Saved ${path}`);
+    } catch (err: any) {
+      this.store.showToast('error', err?.error?.error || `Failed to save ${path}`);
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  onEditorKeydown(event: KeyboardEvent, path: string, staged?: boolean): void {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      this.saveEdit(path, staged);
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const ta = event.target as HTMLTextAreaElement;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const val = this.editContent();
+      const next = val.slice(0, start) + '  ' + val.slice(end);
+      this.editContent.set(next);
+      setTimeout(() => {
+        ta.selectionStart = ta.selectionEnd = start + 2;
+      }, 0);
+    }
+  }
+
+  readonly hunks = computed<DiffHunk[]>(() => {
+    const diff = this.store.activeDiff();
+    if (!diff?.content) return [];
+
+    const lang = this.detectLanguage(diff.path);
+    const lines = diff.content.split('\n');
+    const result: DiffHunk[] = [];
+    let currentHunk: DiffHunk | null = null;
+    let oldLine = 0;
+    let newLine = 0;
+
+    for (const raw of lines) {
+      if (raw.startsWith('@@')) {
+        const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(raw);
+        oldLine = match ? parseInt(match[1], 10) : 1;
+        newLine = match ? parseInt(match[2], 10) : 1;
+        currentHunk = { header: raw, rows: [] };
+        result.push(currentHunk);
+        continue;
+      }
+
+      if (!currentHunk) {
+        continue;
+      }
+
+      if (raw.startsWith('\\ No newline')) {
+        continue;
+      }
+
+      if (raw.startsWith('+')) {
+        currentHunk.rows.push({
+          oldNum: null,
+          newNum: newLine++,
+          sign: '+',
+          kind: 'add',
+          html: this.highlightCode(raw.slice(1), lang)
+        });
+      } else if (raw.startsWith('-')) {
+        currentHunk.rows.push({
+          oldNum: oldLine++,
+          newNum: null,
+          sign: '-',
+          kind: 'del',
+          html: this.highlightCode(raw.slice(1), lang)
+        });
+      } else {
+        const code = raw.startsWith(' ') ? raw.slice(1) : raw;
+        currentHunk.rows.push({
+          oldNum: oldLine++,
+          newNum: newLine++,
+          sign: ' ',
+          kind: 'ctx',
+          html: this.highlightCode(code, lang)
+        });
+      }
+    }
+
+    return result;
+  });
+
+  readonly splitHunks = computed<SplitHunk[]>(() => {
+    return this.hunks().map((hunk) => {
+      const splitRows: SplitRow[] = [];
+      const rows = hunk.rows;
+      let i = 0;
+
+      while (i < rows.length) {
+        const r = rows[i];
+        if (r.kind === 'ctx') {
+          splitRows.push({
+            leftNum: r.oldNum,
+            leftKind: 'ctx',
+            leftHtml: r.html,
+            rightNum: r.newNum,
+            rightKind: 'ctx',
+            rightHtml: r.html
+          });
+          i++;
+        } else {
+          const dels: DiffRow[] = [];
+          const adds: DiffRow[] = [];
+          while (i < rows.length && rows[i].kind === 'del') {
+            dels.push(rows[i++]);
+          }
+          while (i < rows.length && rows[i].kind === 'add') {
+            adds.push(rows[i++]);
+          }
+          const maxLen = Math.max(dels.length, adds.length);
+          for (let k = 0; k < maxLen; k++) {
+            const d = dels[k];
+            const a = adds[k];
+            splitRows.push({
+              leftNum: d ? d.oldNum : null,
+              leftKind: d ? 'del' : 'empty',
+              leftHtml: d ? d.html : '',
+              rightNum: a ? a.newNum : null,
+              rightKind: a ? 'add' : 'empty',
+              rightHtml: a ? a.html : ''
+            });
+          }
+        }
+      }
+
+      return { header: hunk.header, rows: splitRows };
+    });
+  });
+
+  private detectLanguage(path: string): string | undefined {
+    const ext = path.split('.').pop()?.toLowerCase();
+    return ext ? EXT_TO_LANG[ext] : undefined;
+  }
+
+  private highlightCode(code: string, lang?: string): SafeHtml {
+    if (!code) return '';
+    try {
+      const html = lang && hljs.getLanguage(lang)
+        ? hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+        : hljs.highlightAuto(code).value;
+      return this.sanitizer.bypassSecurityTrustHtml(html);
+    } catch {
+      return code;
+    }
+  }
+}
