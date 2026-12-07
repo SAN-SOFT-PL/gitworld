@@ -1,0 +1,15 @@
+server:
+  address: 127.0.0.1
+  port: 8080
+
+spring:
+  application:
+    name: gitworld
+  jackson:
+    default-property-inclusion: non_null
+
+gitworld:
+  auth:
+    token: ""
+  github:
+    client-id: "Ov23ligsTG1KjqFpMK6Z"

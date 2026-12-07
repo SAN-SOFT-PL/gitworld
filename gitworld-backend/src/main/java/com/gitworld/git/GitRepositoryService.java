@@ -1,0 +1,537 @@
+package com.gitworld.git;
+
+import com.gitworld.api.dto.GitDtos.*;
+import com.gitworld.workspace.WorkspaceService;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.Status;
+import org.eclipse.jgit.diff.DiffEntry;
+import org.eclipse.jgit.diff.DiffFormatter;
+import org.eclipse.jgit.lib.BranchTrackingStatus;
+import org.eclipse.jgit.lib.Constants;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Ref;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.lib.RepositoryBuilder;
+import org.eclipse.jgit.lib.StoredConfig;
+import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.revwalk.RevObject;
+import org.eclipse.jgit.revwalk.RevTag;
+import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.treewalk.AbstractTreeIterator;
+import org.eclipse.jgit.treewalk.CanonicalTreeParser;
+import org.eclipse.jgit.treewalk.EmptyTreeIterator;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@Service
+public class GitRepositoryService {
+
+    private final WorkspaceService workspaceService;
+    private final GraphLayoutBuilder graphLayoutBuilder;
+    private final GitCliExecutor cli;
+
+    public GitRepositoryService(
+            WorkspaceService workspaceService,
+            GraphLayoutBuilder graphLayoutBuilder,
+            GitCliExecutor cli
+    ) {
+        this.workspaceService = workspaceService;
+        this.graphLayoutBuilder = graphLayoutBuilder;
+        this.cli = cli;
+    }
+
+    public GraphResponseDto getGraph(String repoId, int skip, int limit) throws Exception {
+        Path path = workspaceService.requireRepoPath(repoId);
+        try (Repository repo = openRepo(path); Git git = new Git(repo)) {
+            Status status = git.status().call();
+            int wipCount = status.getUncommittedChanges().size() + status.getUntracked().size();
+            return graphLayoutBuilder.buildGraph(repo, skip, limit, wipCount);
+        }
+    }
+
+    public StatusResponseDto getStatus(String repoId) throws Exception {
+        Path path = workspaceService.requireRepoPath(repoId);
+        try (Repository repo = openRepo(path); Git git = new Git(repo)) {
+            Status status = git.status().call();
+            String rawBranch = repo.getBranch();
+            String branch = (rawBranch != null && rawBranch.matches("[0-9a-f]{40}"))
+                    ? "HEAD (" + rawBranch.substring(0, 7) + ")"
+                    : rawBranch;
+            int ahead = 0;
+            int behind = 0;
+            if (branch != null) {
+                BranchTrackingStatus bts = BranchTrackingStatus.of(repo, branch);
+                if (bts != null) {
+                    ahead = bts.getAheadCount();
+                    behind = bts.getBehindCount();
+                }
+            }
+
+            List<FileStatusDto> staged = new ArrayList<>();
+            status.getAdded().forEach(p -> staged.add(new FileStatusDto(p, null, "ADDED", true)));
+            status.getChanged().forEach(p -> staged.add(new FileStatusDto(p, null, "MODIFIED", true)));
+            status.getRemoved().forEach(p -> staged.add(new FileStatusDto(p, null, "DELETED", true)));
+
+            List<FileStatusDto> unstaged = new ArrayList<>();
+            status.getModified().forEach(p -> unstaged.add(new FileStatusDto(p, null, "MODIFIED", false)));
+            status.getMissing().forEach(p -> unstaged.add(new FileStatusDto(p, null, "DELETED", false)));
+            status.getUntracked().forEach(p -> unstaged.add(new FileStatusDto(p, null, "UNTRACKED", false)));
+            status.getConflicting().forEach(p -> unstaged.add(new FileStatusDto(p, null, "CONFLICT", false)));
+
+            return new StatusResponseDto(branch, unstaged, staged, ahead, behind);
+        }
+    }
+
+    public DiffResponseDto getWorkingDiff(String repoId, String filePath, boolean staged) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = staged
+                ? cli.run(repoDir, "diff", "--cached", "--", filePath)
+                : cli.run(repoDir, "diff", "--", filePath);
+
+        if (res.success() && res.stdout().isEmpty() && !staged) {
+            // Possibly untracked file: show file preview as added lines
+            GitCommandResult check = cli.run(repoDir, "ls-files", "--others", "--exclude-standard", "--", filePath);
+            if (!check.stdout().isBlank()) {
+                return new DiffResponseDto(filePath, buildUntrackedPreview(repoDir.resolve(filePath), filePath));
+            }
+        }
+        return new DiffResponseDto(filePath, res.stdout());
+    }
+
+    private String buildUntrackedPreview(Path file, String relPath) {
+        try {
+            String content = java.nio.file.Files.readString(file, StandardCharsets.UTF_8);
+            StringBuilder sb = new StringBuilder();
+            sb.append("--- /dev/null\n+++ b/").append(relPath).append('\n');
+            String[] lines = content.split("\n", -1);
+            sb.append("@@ -0,0 +1,").append(lines.length).append(" @@\n");
+            for (String line : lines) {
+                sb.append('+').append(line).append('\n');
+            }
+            return sb.toString();
+        } catch (IOException e) {
+            return "(Binary or unreadable untracked file)";
+        }
+    }
+
+    public CommitDetailsDto getCommitDetails(String repoId, String sha) throws Exception {
+        Path path = workspaceService.requireRepoPath(repoId);
+        try (Repository repo = openRepo(path); RevWalk walk = new RevWalk(repo)) {
+            RevCommit commit = walk.parseCommit(repo.resolve(sha));
+            List<String> parents = new ArrayList<>();
+            for (RevCommit p : commit.getParents()) {
+                parents.add(p.getId().getName());
+            }
+
+            List<FileStatusDto> files = new ArrayList<>();
+            AbstractTreeIterator parentTree = commit.getParentCount() > 0
+                    ? prepareTreeParser(repo, walk.parseCommit(commit.getParent(0).getId()))
+                    : new EmptyTreeIterator();
+            AbstractTreeIterator commitTree = prepareTreeParser(repo, commit);
+
+            try (DiffFormatter df = new DiffFormatter(new ByteArrayOutputStream())) {
+                df.setRepository(repo);
+                df.setDetectRenames(true);
+                for (DiffEntry entry : df.scan(parentTree, commitTree)) {
+                    String changePath = entry.getChangeType() == DiffEntry.ChangeType.DELETE
+                            ? entry.getOldPath()
+                            : entry.getNewPath();
+                    String oldPath = entry.getChangeType() == DiffEntry.ChangeType.RENAME ? entry.getOldPath() : null;
+                    files.add(new FileStatusDto(changePath, oldPath, entry.getChangeType().name(), true));
+                }
+            }
+
+            return new CommitDetailsDto(
+                    commit.getId().getName(),
+                    commit.getFullMessage(),
+                    commit.getAuthorIdent().getName(),
+                    commit.getAuthorIdent().getEmailAddress(),
+                    commit.getCommitTime() * 1000L,
+                    parents,
+                    files
+            );
+        }
+    }
+
+    public DiffResponseDto getCommitFileDiff(String repoId, String sha, String filePath) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = cli.run(repoDir, "show", "-m", "--first-parent", "--format=", sha, "--", filePath);
+        return new DiffResponseDto(filePath, res.stdout());
+    }
+
+    public RefsResponseDto getRefs(String repoId) throws Exception {
+        Path path = workspaceService.requireRepoPath(repoId);
+        try (Repository repo = openRepo(path); Git git = new Git(repo)) {
+            String currentBranch = repo.getBranch();
+            List<BranchDto> localBranches = new ArrayList<>();
+            Map<String, List<BranchDto>> remoteBranchMap = new LinkedHashMap<>();
+
+            StoredConfig config = repo.getConfig();
+            Set<String> remoteNames = config.getSubsections("remote");
+            for (String rName : remoteNames) {
+                remoteBranchMap.put(rName, new ArrayList<>());
+            }
+
+            for (Ref ref : repo.getRefDatabase().getRefsByPrefix(Constants.R_HEADS)) {
+                String name = ref.getName().substring(Constants.R_HEADS.length());
+                BranchTrackingStatus bts = BranchTrackingStatus.of(repo, name);
+                int ahead = bts != null ? bts.getAheadCount() : 0;
+                int behind = bts != null ? bts.getBehindCount() : 0;
+                String upstream = bts != null ? bts.getRemoteTrackingBranch() : null;
+                localBranches.add(new BranchDto(
+                        name,
+                        ref.getName(),
+                        ref.getObjectId() != null ? ref.getObjectId().getName() : "",
+                        name.equals(currentBranch),
+                        upstream,
+                        ahead,
+                        behind
+                ));
+            }
+
+            for (Ref ref : repo.getRefDatabase().getRefsByPrefix(Constants.R_REMOTES)) {
+                String shortRef = ref.getName().substring(Constants.R_REMOTES.length());
+                if (shortRef.endsWith("/HEAD")) {
+                    continue;
+                }
+                int slash = shortRef.indexOf('/');
+                if (slash <= 0) continue;
+                String rName = shortRef.substring(0, slash);
+                remoteBranchMap.computeIfAbsent(rName, k -> new ArrayList<>()).add(new BranchDto(
+                        shortRef,
+                        ref.getName(),
+                        ref.getObjectId() != null ? ref.getObjectId().getName() : "",
+                        false,
+                        null,
+                        0,
+                        0
+                ));
+            }
+
+            List<RemoteDto> remotes = new ArrayList<>();
+            for (Map.Entry<String, List<BranchDto>> entry : remoteBranchMap.entrySet()) {
+                String rName = entry.getKey();
+                String fetchUrl = config.getString("remote", rName, "url");
+                String pushUrl = config.getString("remote", rName, "pushurl");
+                remotes.add(new RemoteDto(rName, fetchUrl, pushUrl != null ? pushUrl : fetchUrl, entry.getValue()));
+            }
+
+            List<TagDto> tags = new ArrayList<>();
+            try (RevWalk walk = new RevWalk(repo)) {
+                for (Ref ref : repo.getRefDatabase().getRefsByPrefix(Constants.R_TAGS)) {
+                    String name = ref.getName().substring(Constants.R_TAGS.length());
+                    Ref peeled = repo.getRefDatabase().peel(ref);
+                    ObjectId target = peeled.getPeeledObjectId() != null ? peeled.getPeeledObjectId() : peeled.getObjectId();
+                    boolean annotated = false;
+                    String msg = null;
+                    if (ref.getObjectId() != null) {
+                        RevObject obj = walk.parseAny(ref.getObjectId());
+                        if (obj instanceof RevTag tag) {
+                            annotated = true;
+                            msg = tag.getFullMessage();
+                        }
+                    }
+                    tags.add(new TagDto(name, ref.getName(), target != null ? target.getName() : "", annotated, msg));
+                }
+            }
+
+            List<StashDto> stashes = new ArrayList<>();
+            Collection<RevCommit> stashCommits = git.stashList().call();
+            int idx = 0;
+            for (RevCommit sc : stashCommits) {
+                stashes.add(new StashDto(idx, "stash@{" + idx + "}", sc.getShortMessage(), sc.getCommitTime() * 1000L));
+                idx++;
+            }
+
+            return new RefsResponseDto(currentBranch, localBranches, remotes, tags, stashes);
+        }
+    }
+
+    public GitCommandResult stage(String repoId, List<String> paths) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        if (paths == null || paths.isEmpty()) {
+            return cli.run(repoDir, "add", "-A");
+        }
+        List<String> args = new ArrayList<>();
+        args.add("add");
+        args.add("--");
+        args.addAll(paths);
+        return cli.run(repoDir, args.toArray(String[]::new));
+    }
+
+    public GitCommandResult unstage(String repoId, List<String> paths) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        if (paths == null || paths.isEmpty()) {
+            return cli.run(repoDir, "reset", "HEAD");
+        }
+        List<String> args = new ArrayList<>();
+        args.add("reset");
+        args.add("HEAD");
+        args.add("--");
+        args.addAll(paths);
+        return cli.run(repoDir, args.toArray(String[]::new));
+    }
+
+    public GitCommandResult discard(String repoId, List<String> paths) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        if (paths == null || paths.isEmpty()) {
+            GitCommandResult r1 = cli.run(repoDir, "checkout", "--", ".");
+            if (!r1.success()) return r1;
+            return cli.run(repoDir, "clean", "-fd");
+        }
+        GitCommandResult trackedRes = cli.run(repoDir, buildArgs(List.of("checkout", "--"), paths));
+        if (!trackedRes.success()) {
+            // Fallback for untracked files
+            return cli.run(repoDir, buildArgs(List.of("clean", "-f", "--"), paths));
+        }
+        return trackedRes;
+    }
+
+    public GitCommandResult commit(String repoId, String message, boolean amend) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        if (message == null || message.isBlank()) {
+            return new GitCommandResult(false, "", "Commit message must not be empty", 1);
+        }
+        if (amend) {
+            return cli.run(repoDir, "commit", "--amend", "-m", message);
+        }
+        return cli.run(repoDir, "commit", "-m", message);
+    }
+
+    public String getLastCommitMessage(String repoId) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = cli.run(repoDir, "log", "-1", "--pretty=%B");
+        return res.success() ? res.stdout() : "";
+    }
+
+    public GitCommandResult checkout(String repoId, String target) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "checkout", target);
+    }
+
+    public GitCommandResult checkoutRemoteBranch(String repoId, String remoteBranch, String newLocalName, boolean resetLocal) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        int slash = remoteBranch.indexOf('/');
+        String defaultLocal = slash > 0 ? remoteBranch.substring(slash + 1) : remoteBranch;
+        String targetLocal = (newLocalName != null && !newLocalName.isBlank()) ? newLocalName.trim() : defaultLocal;
+
+        if (resetLocal) {
+            return cli.run(repoDir, "checkout", "-B", targetLocal, "--track", remoteBranch);
+        }
+        return cli.run(repoDir, "checkout", "-b", targetLocal, "--track", remoteBranch);
+    }
+
+    public GitCommandResult createBranch(String repoId, String name, String startPoint, boolean checkout) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        String start = (startPoint == null || startPoint.isBlank()) ? "HEAD" : startPoint;
+        if (checkout) {
+            return cli.run(repoDir, "checkout", "-b", name, start);
+        }
+        return cli.run(repoDir, "branch", name, start);
+    }
+
+    public GitCommandResult deleteBranch(String repoId, String name, boolean force) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "branch", force ? "-D" : "-d", name);
+    }
+
+    public GitCommandResult mergeBranch(String repoId, String branchName) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "merge", branchName);
+    }
+
+    public GitCommandResult fastForwardBranch(String repoId, String branchName) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "merge", "--ff-only", branchName);
+    }
+
+    public GitCommandResult renameBranch(String repoId, String oldName, String newName) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "branch", "-m", oldName, newName);
+    }
+
+    public GitCommandResult deleteRemoteBranch(String repoId, String remoteBranch) {
+        int slash = remoteBranch.indexOf('/');
+        if (slash <= 0) {
+            return new GitCommandResult(false, "", "Invalid remote branch: " + remoteBranch, 1);
+        }
+        String remote = remoteBranch.substring(0, slash);
+        String branch = remoteBranch.substring(slash + 1);
+        return cli.runTracked(repoId, workspaceService.requireRepoPath(repoId), "push", remote, "--delete", branch);
+    }
+
+    public GitCommandResult rebaseBranch(String repoId, String branchName) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "rebase", branchName);
+    }
+
+    public GitCommandResult cherryPick(String repoId, String sha) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "cherry-pick", sha);
+    }
+
+    public GitCommandResult revertCommit(String repoId, String sha) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "revert", "--no-edit", sha);
+    }
+
+    public GitCommandResult resetToCommit(String repoId, String sha, String mode) {
+        String safeMode = switch (mode == null ? "mixed" : mode.toLowerCase()) {
+            case "soft" -> "--soft";
+            case "hard" -> "--hard";
+            default -> "--mixed";
+        };
+        return cli.run(workspaceService.requireRepoPath(repoId), "reset", safeMode, sha);
+    }
+
+    public GitCommandResult addRemote(String repoId, String name, String url) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "remote", "add", name, url);
+    }
+
+    public GitCommandResult updateRemote(String repoId, String name, String url) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "remote", "set-url", name, url);
+    }
+
+    public GitCommandResult removeRemote(String repoId, String name) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "remote", "remove", name);
+    }
+
+    public GitCommandResult createTag(String repoId, String name, String targetSha, String message) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        String target = (targetSha == null || targetSha.isBlank()) ? "HEAD" : targetSha;
+        if (message != null && !message.isBlank()) {
+            return cli.run(repoDir, "tag", "-a", name, target, "-m", message);
+        }
+        return cli.run(repoDir, "tag", name, target);
+    }
+
+    public GitCommandResult deleteTag(String repoId, String name) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "tag", "-d", name);
+    }
+
+    public GitCommandResult pushTag(String repoId, String name, String remote) {
+        String r = (remote == null || remote.isBlank()) ? "origin" : remote;
+        return cli.run(workspaceService.requireRepoPath(repoId), "push", r, name);
+    }
+
+    public GitCommandResult fetch(String repoId) {
+        return cli.runTracked(repoId, workspaceService.requireRepoPath(repoId), "fetch", "--all", "--prune", "--tags");
+    }
+
+    public Path cloneRepository(String url, String parentDir, String folderName) throws IOException {
+        if (url == null || url.isBlank()) {
+            throw new IllegalArgumentException("Repository URL must not be empty");
+        }
+        Path parent = (parentDir == null || parentDir.isBlank())
+                ? java.nio.file.Paths.get(System.getProperty("user.home"))
+                : java.nio.file.Paths.get(parentDir).toAbsolutePath().normalize();
+        java.nio.file.Files.createDirectories(parent);
+
+        String name = (folderName != null && !folderName.isBlank())
+                ? folderName.trim()
+                : inferRepoName(url.trim());
+        Path target = parent.resolve(name).normalize();
+        if (java.nio.file.Files.exists(target)) {
+            throw new IllegalArgumentException("Target directory already exists: " + target);
+        }
+
+        GitCommandResult res = cli.runTracked("clone", parent, "clone", url.trim(), target.toString());
+        if (!res.success()) {
+            throw new IllegalArgumentException(res.stderr().isBlank() ? res.stdout() : res.stderr());
+        }
+        return target;
+    }
+
+    private String inferRepoName(String url) {
+        String clean = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+        int lastSlash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf(':'));
+        String tail = lastSlash >= 0 ? clean.substring(lastSlash + 1) : clean;
+        return tail.endsWith(".git") ? tail.substring(0, tail.length() - 4) : tail;
+    }
+
+    public GitCommandResult pull(String repoId, String mode) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return switch (mode == null ? "ff-possible" : mode) {
+            case "ff-only" -> cli.runTracked(repoId, repoDir, "pull", "--ff-only");
+            case "rebase" -> cli.runTracked(repoId, repoDir, "pull", "--rebase");
+            default -> cli.runTracked(repoId, repoDir, "pull");
+        };
+    }
+
+    public GitCommandResult push(String repoId) {
+        return push(repoId, false);
+    }
+
+    public GitCommandResult push(String repoId, boolean force) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = force
+                ? cli.runTracked(repoId, repoDir, "push", "--force")
+                : cli.runTracked(repoId, repoDir, "push");
+        if (!res.success() && res.stderr().contains("no upstream branch")) {
+            GitCommandResult branchRes = cli.run(repoDir, "rev-parse", "--abbrev-ref", "HEAD");
+            if (branchRes.success() && !branchRes.stdout().isBlank()) {
+                String branch = branchRes.stdout().trim();
+                return force
+                        ? cli.runTracked(repoId, repoDir, "push", "--force", "-u", "origin", branch)
+                        : cli.runTracked(repoId, repoDir, "push", "-u", "origin", branch);
+            }
+        }
+        return res;
+    }
+
+    public boolean cancelOperation(String repoId) {
+        return cli.cancel(repoId);
+    }
+
+    public GitCommandResult stash(String repoId, String message, boolean includeUntracked) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        List<String> args = new ArrayList<>();
+        args.add("stash");
+        args.add("push");
+        if (includeUntracked) args.add("-u");
+        if (message != null && !message.isBlank()) {
+            args.add("-m");
+            args.add(message);
+        }
+        return cli.run(repoDir, args.toArray(String[]::new));
+    }
+
+    public GitCommandResult stashPop(String repoId, String stashRef) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        if (stashRef != null && !stashRef.isBlank()) {
+            return cli.run(repoDir, "stash", "pop", stashRef);
+        }
+        return cli.run(repoDir, "stash", "pop");
+    }
+
+    public GitCommandResult stashApply(String repoId, String stashRef) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "stash", "apply", stashRef);
+    }
+
+    public GitCommandResult stashDrop(String repoId, String stashRef) {
+        return cli.run(workspaceService.requireRepoPath(repoId), "stash", "drop", stashRef);
+    }
+
+    private String[] buildArgs(List<String> prefix, List<String> paths) {
+        List<String> args = new ArrayList<>(prefix);
+        args.addAll(paths);
+        return args.toArray(String[]::new);
+    }
+
+    private Repository openRepo(Path path) throws IOException {
+        return new RepositoryBuilder()
+                .setGitDir(path.resolve(".git").toFile())
+                .setWorkTree(path.toFile())
+                .build();
+    }
+
+    private AbstractTreeIterator prepareTreeParser(Repository repo, RevCommit commit) throws IOException {
+        try (var reader = repo.newObjectReader()) {
+            CanonicalTreeParser treeParser = new CanonicalTreeParser();
+            treeParser.reset(reader, commit.getTree().getId());
+            return treeParser;
+        }
+    }
+}

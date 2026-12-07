@@ -1,0 +1,81 @@
+<div class="app-shell">
+  <app-tab-bar />
+  <app-action-toolbar />
+
+  @if (store.activeTabId()) {
+    <div class="workspace-body">
+      <aside class="left-pane">
+        <app-left-sidebar />
+      </aside>
+
+      <main class="center-pane">
+        @if (store.activeDiff()) {
+          <div class="diff-slot-full">
+            <app-diff-viewer />
+          </div>
+        } @else {
+          <div class="graph-slot">
+            <app-commit-graph />
+          </div>
+        }
+      </main>
+
+      <aside class="right-pane">
+        <app-right-sidebar />
+      </aside>
+    </div>
+
+    @if (store.terminalOpen()) {
+      <app-terminal-drawer />
+    }
+  } @else {
+    <div class="empty-workspace">
+      <div class="welcome-card">
+        <div class="welcome-logo">
+          <img src="logo-icon.png" alt="GitWorld" class="welcome-logo-img" />
+        </div>
+        <h1>GitWorld</h1>
+        <p>Open a local Git repository to view its commit tree, branches, origins, tags, and staging area.</p>
+        <div class="welcome-actions">
+          <button class="open-repo-cta" (click)="store.openRepositoryDialog()">
+            Open Git Repository
+          </button>
+          <button class="clone-repo-cta" (click)="store.cloneModalOpen.set(true)">
+            Clone Git Repository
+          </button>
+        </div>
+
+        @if (store.recentRepos().length > 0) {
+          <div class="recent-section">
+            <div class="recent-title">Recent Repositories</div>
+            <div class="recent-list">
+              @for (r of store.recentRepos(); track r.path) {
+                <button class="recent-card-btn" (click)="store.openRepositoryPath(r.path)">
+                  <span class="rc-name">{{ r.name }}</span>
+                  <span class="rc-path">{{ r.path }}</span>
+                </button>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  }
+
+  <app-status-bar />
+
+  @if (store.folderPickerOpen()) {
+    <app-folder-picker-modal />
+  }
+
+  <app-prompt-modal />
+  <app-remote-conflict-modal />
+  <app-settings-modal />
+  <app-clone-modal />
+
+  @if (store.toast(); as t) {
+    <div class="toast" [class]="t.type">
+      {{ t.text }}
+    </div>
+  }
+</div>
