@@ -185,8 +185,13 @@ public class RepoController {
     }
 
     @DeleteMapping("/tags/{name}")
-    public GitCommandResult deleteTag(@PathVariable String repoId, @PathVariable String name) {
-        return gitService.deleteTag(repoId, name);
+    public GitCommandResult deleteTag(
+            @PathVariable String repoId,
+            @PathVariable String name,
+            @RequestParam(defaultValue = "false") boolean remote,
+            @RequestParam(defaultValue = "origin") String remoteName
+    ) {
+        return gitService.deleteTag(repoId, name, remote, remoteName);
     }
 
     @PostMapping("/tags/{name}/push")

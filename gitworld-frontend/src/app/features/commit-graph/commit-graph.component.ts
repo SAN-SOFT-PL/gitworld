@@ -194,6 +194,16 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
             <div class="ctx-sep"></div>
           }
 
+          @for (t of tagsFor(cm.commit); track t.fullName) {
+            <button class="ctx-item" (click)="ctxPushTag(t.name)">Push tag {{ t.name }} to origin</button>
+            <button class="ctx-item" (click)="ctxCheckoutTag(t.name)">Checkout tag {{ t.name }}</button>
+            <button class="ctx-item danger" (click)="ctxDeleteTag(t.name)">Delete tag {{ t.name }}</button>
+            <button class="ctx-item danger" (click)="ctxDeleteRemoteTag(t.name)">Delete tag {{ t.name }} on origin</button>
+          }
+          @if (tagsFor(cm.commit).length > 0) {
+            <div class="ctx-sep"></div>
+          }
+
           <button class="ctx-item" (click)="ctxCheckoutCommit(cm.commit)">Checkout this commit</button>
           <button class="ctx-item" (click)="ctxBranchAtCommit(cm.commit)">Create branch here</button>
           <button class="ctx-item" (click)="ctxCherryPick(cm.commit)">Cherry-pick commit</button>
@@ -697,6 +707,32 @@ export class CommitGraphComponent {
     this.store.runGitAction(`Create branch ${name}`, id =>
       firstValueFrom(this.api.createBranch(id, name.trim(), c.sha, true))
     );
+  }
+
+  tagsFor(c: CommitNode): RefBadge[] {
+    return (c.refs || []).filter(r => r.type === 'TAG');
+  }
+
+  ctxPushTag(name: string): void {
+    this.closeContextMenu();
+    this.store.runGitAction(`Push tag ${name}`, id => firstValueFrom(this.api.pushTag(id, name)));
+  }
+
+  ctxCheckoutTag(name: string): void {
+    this.closeContextMenu();
+    this.store.runGitAction(`Checkout tag ${name}`, id => firstValueFrom(this.api.checkout(id, name)));
+  }
+
+  ctxDeleteTag(name: string): void {
+    this.closeContextMenu();
+    if (!window.confirm(`Delete local tag "${name}"?`)) return;
+    this.store.runGitAction(`Delete tag ${name}`, id => firstValueFrom(this.api.deleteTag(id, name, false)));
+  }
+
+  ctxDeleteRemoteTag(name: string): void {
+    this.closeContextMenu();
+    if (!window.confirm(`Delete tag "${name}" on origin?`)) return;
+    this.store.runGitAction(`Delete remote tag ${name}`, id => firstValueFrom(this.api.deleteTag(id, name, true)));
   }
 
   async tagAtCommit(c: CommitNode): Promise<void> {

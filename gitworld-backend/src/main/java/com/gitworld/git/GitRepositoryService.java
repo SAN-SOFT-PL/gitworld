@@ -410,7 +410,16 @@ public class GitRepositoryService {
     }
 
     public GitCommandResult deleteTag(String repoId, String name) {
-        return cli.run(workspaceService.requireRepoPath(repoId), "tag", "-d", name);
+        return deleteTag(repoId, name, false, "origin");
+    }
+
+    public GitCommandResult deleteTag(String repoId, String name, boolean remote, String remoteName) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        if (remote) {
+            String r = (remoteName == null || remoteName.isBlank()) ? "origin" : remoteName;
+            return cli.runTracked(repoId, repoDir, "push", r, "--delete", "refs/tags/" + name);
+        }
+        return cli.run(repoDir, "tag", "-d", name);
     }
 
     public GitCommandResult pushTag(String repoId, String name, String remote) {
