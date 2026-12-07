@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   build:
     name: Build (${{ matrix.os-name }})
@@ -61,6 +65,15 @@ jobs:
           rm -f gitworld-desktop/resources/backend/*.jar
           cp gitworld-backend/target/gitworld-backend-*.jar gitworld-desktop/resources/backend/
           rm -f gitworld-desktop/resources/backend/*.original
+
+      - name: Bundle minimal Java 21 runtime (jlink)
+        shell: bash
+        run: |
+          rm -rf gitworld-desktop/resources/jre
+          jlink \
+            --add-modules java.base,java.logging,java.xml,java.sql,java.naming,java.desktop,java.management,jdk.management,java.instrument,java.security.jgss,java.net.http,jdk.crypto.ec,jdk.unsupported \
+            --strip-debug --no-man-pages --no-header-files --compress=zip-6 \
+            --output gitworld-desktop/resources/jre
 
       - name: Install Electron dependencies & build ${{ matrix.os-name }} package
         working-directory: gitworld-desktop

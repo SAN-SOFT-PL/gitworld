@@ -1,9 +1,10 @@
 {
   "name": "gitworld-desktop",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "GitWorld Desktop - Modern Git Client",
   "homepage": "https://github.com/SAN-SOFT-PL/gitworld",
   "author": "Marek Bury <marek.bury@san-soft.pl>",
+  "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -19,7 +20,8 @@
       "main.js",
       "preload.js",
       "package.json",
-      "build/icon.png"
+      "build/icon.png",
+      "build/icons/**/*"
     ],
     "extraResources": [
       {
@@ -28,14 +30,29 @@
         "filter": [
           "*.jar"
         ]
+      },
+      {
+        "from": "resources/jre",
+        "to": "jre"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "LICENSE"
       }
     ],
     "linux": {
       "target": [
         "AppImage",
-        "dir"
+        "deb"
       ],
-      "category": "Development"
+      "icon": "build/icons",
+      "category": "Development",
+      "desktop": {
+        "entry": {
+          "Name": "GitWorld",
+          "StartupWMClass": "gitworld-desktop"
+        }
+      }
     },
     "win": {
       "target": [

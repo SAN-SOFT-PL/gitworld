@@ -360,8 +360,9 @@ export class GitApiService {
     return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/tags`), { name, targetSha, message }, { headers: this.headers() });
   }
 
-  deleteTag(repoId: string, name: string): Observable<GitCommandResult> {
-    return this.http.delete<GitCommandResult>(this.url(`/api/repos/${repoId}/tags/${encodeURIComponent(name)}`), { headers: this.headers() });
+  deleteTag(repoId: string, name: string, remote = false, remoteName = 'origin'): Observable<GitCommandResult> {
+    const q = remote ? `?remote=true&remoteName=${encodeURIComponent(remoteName)}` : '';
+    return this.http.delete<GitCommandResult>(this.url(`/api/repos/${repoId}/tags/${encodeURIComponent(name)}${q}`), { headers: this.headers() });
   }
 
   pushTag(repoId: string, name: string, remote = 'origin'): Observable<GitCommandResult> {
