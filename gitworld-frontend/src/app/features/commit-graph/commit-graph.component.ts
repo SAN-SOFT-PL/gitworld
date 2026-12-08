@@ -1,19 +1,63 @@
-import { Component, HostListener, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, HostListener, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { LucideAngularModule } from 'lucide-angular';
 import { GitApiService } from '../../core/services/git-api.service';
 import { PromptDialogService } from '../../core/services/prompt-dialog.service';
 import { RepoStore } from '../../core/state/repo.store';
-import { CommitNode, RefBadge } from '../../core/models/git.models';
+import { CommitNode, CommitSearchHit, RefBadge } from '../../core/models/git.models';
 import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.component';
 
 @Component({
   selector: 'app-commit-graph',
   standalone: true,
-  imports: [CommonModule, LucideAngularModule, AuthorAvatarComponent],
+  imports: [CommonModule, FormsModule, LucideAngularModule, AuthorAvatarComponent],
   template: `
     <div class="graph-container">
+      @if (store.searchOpen()) {
+        <div class="graph-search-bar" (click)="$event.stopPropagation()">
+          <lucide-icon name="search" [size]="13" class="search-ic"></lucide-icon>
+          <input
+            #searchInput
+            type="text"
+            class="search-input"
+            [ngModel]="searchQuery()"
+            (ngModelChange)="onSearchQueryChange($event)"
+            (keydown.enter)="onSearchEnter($event)"
+            (keydown.escape)="closeSearch()"
+            placeholder="Search commits (* and ? wildcards)..."
+          />
+          <span class="search-count">
+            @if (searching()) {
+              ...
+            } @else if (searchQuery().trim()) {
+              {{ searchHits().length > 0 ? (activeMatchIdx() + 1) + ' of ' + searchTotal() : '0 results' }}
+            }
+          </span>
+          <button
+            type="button"
+            class="search-nav-btn"
+            [disabled]="searchHits().length === 0"
+            (click)="prevSearchMatch()"
+            title="Previous match (Shift+Enter)"
+          >
+            <lucide-icon name="arrow-up" [size]="13"></lucide-icon>
+          </button>
+          <button
+            type="button"
+            class="search-nav-btn"
+            [disabled]="searchHits().length === 0"
+            (click)="nextSearchMatch()"
+            title="Next match (Enter)"
+          >
+            <lucide-icon name="arrow-down" [size]="13"></lucide-icon>
+          </button>
+          <button type="button" class="search-nav-btn" (click)="closeSearch()" title="Close (Esc)">
+            <lucide-icon name="x" [size]="13"></lucide-icon>
+          </button>
+        </div>
+      }
       <div class="graph-header" (contextmenu)="openHeaderMenu($event)">
         @if (visibleCols().branch) {
           <div class="col-cell col-branch" [style.width.px]="branchColWidth()">
@@ -88,7 +132,15 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
                     ▲ {{ store.status()?.inProgressOp }} in progress — commit changes or Abort Merge in Working Changes
                   </span>
                 } @else {
-                  <span class="wip-text">// Work in progress ({{ store.wipCount() }} changed file{{ store.wipCount() === 1 ? '' : 's' }})</span>
+                  <span class="wip-summary">
+                    <span class="wip-gold-chip">WIP</span>
+                    @for (stat of wipBreakdown(); track stat.key) {
+                      <span class="wip-stat" [title]="stat.count + ' ' + stat.label">
+                        <span class="wip-stat-badge" [class]="stat.key">{{ stat.short }}</span>
+                        <span class="wip-stat-count">{{ stat.count }}</span>
+                      </span>
+                    }
+                  </span>
                 }
               </div>
             }
@@ -111,6 +163,8 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
             [attr.data-sha]="c.sha"
             [class.selected]="store.selectedMode() === 'COMMIT' && store.selectedCommitSha() === c.sha"
             [class.head-row]="c.sha === store.headSha()"
+            [class.search-match]="searchMatchSet().has(c.sha)"
+            [class.search-current]="currentSearchSha() === c.sha"
             (click)="store.selectCommit(c.sha)"
             (dblclick)="onCommitDblClick(c)"
             (contextmenu)="openContextMenu($event, c)"
@@ -134,10 +188,10 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
                       [class.local-badge]="ref.type === 'LOCAL_BRANCH'"
                       [class.remote-badge]="ref.type === 'REMOTE_BRANCH'"
                       [class.tag-badge]="ref.type === 'TAG'"
-                      (click)="openChipMenu($event, c, ref)"
+                      (click)="onRefBadgeClick($event, c)"
                       (contextmenu)="openChipMenu($event, c, ref)"
                       (dblclick)="onRefBadgeDblClick($event, ref)"
-                      [title]="ref.name + ' — Click for actions, double-click to checkout'"
+                      [title]="ref.name + ' — Click to select, right-click for actions, double-click to checkout'"
                     >
                       @if (ref.head) {
                         <lucide-icon name="check" [size]="11" class="chip-icon"></lucide-icon>
@@ -367,7 +421,7 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
               [class.local-badge]="ref.type === 'LOCAL_BRANCH'"
               [class.remote-badge]="ref.type === 'REMOTE_BRANCH'"
               [class.tag-badge]="ref.type === 'TAG'"
-              (click)="openChipMenu($event, hr.commit, ref)"
+              (click)="onRefBadgeClick($event, hr.commit)"
               (contextmenu)="openChipMenu($event, hr.commit, ref)"
               (dblclick)="onRefBadgeDblClick($event, ref)"
             >
@@ -411,6 +465,7 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
                 Rebase {{ currentBranchName() }} onto {{ cm.ref.name }}
               </button>
               <button class="ctx-item" (click)="ctxCheckoutBranch(cm.ref.name)">Checkout {{ cm.ref.name }}</button>
+              <button class="ctx-item" (click)="ctxPushBranch(cm.ref.name)">Push {{ cm.ref.name }}</button>
               <button class="ctx-item" (click)="ctxRenameBranch(cm.ref.name)">Rename {{ cm.ref.name }}</button>
               <button class="ctx-item danger" (click)="ctxDeleteBranch(cm.ref.name)">Delete {{ cm.ref.name }}</button>
               <button class="ctx-item" (click)="ctxCopyText(cm.ref.name, 'branch name')">Copy branch name</button>
@@ -922,6 +977,113 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       accent-color: var(--accent-blue);
       cursor: inherit;
     }
+    .graph-container {
+      position: relative;
+    }
+    .graph-search-bar {
+      position: absolute;
+      top: 34px;
+      right: 14px;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      background: var(--bg-panel-alt);
+      border: 1px solid var(--border-color);
+      border-radius: 7px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+    .search-ic {
+      color: var(--text-muted);
+    }
+    .search-input {
+      width: 240px;
+      padding: 4px 8px;
+      font-size: 12px;
+      border-radius: 5px;
+    }
+    .search-count {
+      font-size: 11px;
+      color: var(--text-muted);
+      min-width: 56px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .search-nav-btn {
+      width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      color: var(--text-secondary);
+    }
+    .search-nav-btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .search-nav-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .commit-row.search-match {
+      background: rgba(210, 153, 34, 0.12);
+    }
+    .commit-row.search-current {
+      background: rgba(210, 153, 34, 0.24);
+      box-shadow: inset 3px 0 0 var(--accent-orange);
+    }
+    .wip-summary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .wip-gold-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 18px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      color: #fef08a;
+      background: rgba(250, 204, 21, 0.16);
+      border: 1.5px solid #fde047;
+      box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
+      animation: head-gold-glow 2.2s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+    .wip-stat {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+    .wip-stat-badge {
+      width: 15px;
+      height: 15px;
+      border-radius: 3px;
+      font-size: 9.5px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wip-stat-badge.modified { background: rgba(210, 153, 34, 0.22); color: var(--accent-orange); }
+    .wip-stat-badge.added, .wip-stat-badge.untracked { background: rgba(63, 185, 80, 0.22); color: var(--accent); }
+    .wip-stat-badge.deleted { background: rgba(248, 81, 73, 0.22); color: var(--accent-red); }
+    .wip-stat-badge.renamed { background: rgba(120, 183, 234, 0.22); color: var(--accent-blue); }
+    .wip-stat-count {
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
   `]
 })
 export class CommitGraphComponent {
@@ -934,6 +1096,60 @@ export class CommitGraphComponent {
   readonly hoverRefs = signal<{ x: number; y: number; commit: CommitNode } | null>(null);
   readonly headerMenu = signal<{ x: number; y: number } | null>(null);
   private hoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+  @ViewChild('searchInput') searchInputRef?: ElementRef<HTMLInputElement>;
+  readonly searchQuery = signal('');
+  readonly searchHits = signal<CommitSearchHit[]>([]);
+  readonly searchTotal = signal(0);
+  readonly activeMatchIdx = signal(0);
+  readonly searching = signal(false);
+  readonly searchMatchSet = computed(() => new Set(this.searchHits().map(h => h.sha)));
+  readonly currentSearchSha = computed(() => {
+    const hits = this.searchHits();
+    const idx = this.activeMatchIdx();
+    return hits.length > 0 && idx >= 0 && idx < hits.length ? hits[idx].sha : null;
+  });
+
+  readonly wipBreakdown = computed(() => {
+    const s = this.store.status();
+    if (!s) return [];
+    const all = [...s.unstaged, ...s.staged];
+    let modified = 0;
+    let added = 0;
+    let deleted = 0;
+    let renamed = 0;
+    let untracked = 0;
+    for (const f of all) {
+      const t = f.changeType;
+      if (t === 'MODIFIED' || t === 'MODIFY') modified++;
+      else if (t === 'ADDED' || t === 'ADD') added++;
+      else if (t === 'DELETED' || t === 'DELETE') deleted++;
+      else if (t === 'RENAMED' || t === 'RENAME') renamed++;
+      else if (t === 'UNTRACKED') untracked++;
+    }
+    const items: Array<{ key: string; short: string; label: string; count: number }> = [];
+    if (modified > 0) items.push({ key: 'modified', short: 'M', label: 'modified', count: modified });
+    if (added > 0) items.push({ key: 'added', short: 'A', label: 'added', count: added });
+    if (deleted > 0) items.push({ key: 'deleted', short: 'D', label: 'deleted', count: deleted });
+    if (renamed > 0) items.push({ key: 'renamed', short: 'R', label: 'renamed', count: renamed });
+    if (untracked > 0) items.push({ key: 'untracked', short: '?', label: 'untracked', count: untracked });
+    return items;
+  });
+  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  private searchSeq = 0;
+
+  constructor() {
+    effect(() => {
+      const seq = this.store.searchFocusSeq();
+      if (seq > 0 && this.store.searchOpen()) {
+        setTimeout(() => {
+          const inp = this.searchInputRef?.nativeElement;
+          inp?.focus();
+          inp?.select();
+        }, 0);
+      }
+    });
+  }
 
   readonly columnDefs: Array<{ key: 'branch' | 'graph' | 'message' | 'author' | 'date' | 'sha'; label: string }> = [
     { key: 'branch', label: 'Branch / Tag' },
@@ -1022,6 +1238,81 @@ export class CommitGraphComponent {
       localStorage.setItem('gitworld.graphCols', JSON.stringify(cols));
     } catch {
     }
+  }
+
+  onSearchQueryChange(q: string): void {
+    this.searchQuery.set(q);
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    const trimmed = q.trim();
+    if (!trimmed) {
+      this.searchHits.set([]);
+      this.searchTotal.set(0);
+      this.activeMatchIdx.set(0);
+      this.searching.set(false);
+      return;
+    }
+    this.searching.set(true);
+    this.searchTimer = setTimeout(() => this.runCommitSearch(trimmed), 160);
+  }
+
+  private async runCommitSearch(query: string): Promise<void> {
+    const repoId = this.store.activeTabId();
+    if (!repoId) return;
+    const seq = ++this.searchSeq;
+    try {
+      const res = await firstValueFrom(this.api.searchCommits(repoId, query, 100));
+      if (seq !== this.searchSeq) return;
+      this.searchHits.set(res.hits);
+      this.searchTotal.set(res.totalMatches);
+      this.activeMatchIdx.set(0);
+      if (res.hits.length > 0) {
+        await this.jumpToMatch(0);
+      }
+    } finally {
+      if (seq === this.searchSeq) {
+        this.searching.set(false);
+      }
+    }
+  }
+
+  onSearchEnter(event: Event): void {
+    const kb = event as KeyboardEvent;
+    if (kb.shiftKey) {
+      this.prevSearchMatch();
+    } else {
+      this.nextSearchMatch();
+    }
+  }
+
+  async nextSearchMatch(): Promise<void> {
+    const hits = this.searchHits();
+    if (hits.length === 0) return;
+    const nextIdx = (this.activeMatchIdx() + 1) % hits.length;
+    await this.jumpToMatch(nextIdx);
+  }
+
+  async prevSearchMatch(): Promise<void> {
+    const hits = this.searchHits();
+    if (hits.length === 0) return;
+    const prevIdx = (this.activeMatchIdx() - 1 + hits.length) % hits.length;
+    await this.jumpToMatch(prevIdx);
+  }
+
+  private async jumpToMatch(idx: number): Promise<void> {
+    const hits = this.searchHits();
+    if (idx < 0 || idx >= hits.length) return;
+    this.activeMatchIdx.set(idx);
+    const hit = hits[idx];
+    await this.store.ensureCommitLoaded(hit.sha);
+    this.store.selectCommit(hit.sha);
+    setTimeout(() => {
+      const row = document.querySelector(`[data-sha="${hit.sha}"]`);
+      row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 30);
+  }
+
+  closeSearch(): void {
+    this.store.closeSearch();
   }
 
   orderedRefs(c: CommitNode): RefBadge[] {
@@ -1117,6 +1408,12 @@ export class CommitGraphComponent {
     this.resizingCol = null;
   }
 
+  onRefBadgeClick(event: MouseEvent, commit: CommitNode): void {
+    event.stopPropagation();
+    this.closeContextMenu();
+    this.store.selectCommit(commit.sha);
+  }
+
   openChipMenu(event: MouseEvent, commit: CommitNode, ref: RefBadge): void {
     event.preventDefault();
     event.stopPropagation();
@@ -1174,6 +1471,11 @@ export class CommitGraphComponent {
   ctxPush(): void {
     this.closeContextMenu();
     this.store.pushActiveRepo(false);
+  }
+
+  ctxPushBranch(branch: string): void {
+    this.closeContextMenu();
+    this.store.pushBranch(branch, false);
   }
 
   async ctxRenameBranch(oldName: string): Promise<void> {

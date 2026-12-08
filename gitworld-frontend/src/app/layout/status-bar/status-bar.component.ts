@@ -40,6 +40,17 @@ import { RepoStore } from '../../core/state/repo.store';
             </button>
           </div>
         } @else {
+          @if (!store.smartView()) {
+            <button
+              type="button"
+              class="smartview-pill"
+              (click)="copySmartViewLink()"
+              title="Copy SmartView Web URL for agent browser"
+            >
+              <lucide-icon name="external-link" [size]="11"></lucide-icon>
+              <span>Get SmartView Link</span>
+            </button>
+          }
           @if (store.activeProfile(); as prof) {
             <button class="profile-pill" (click)="store.settingsOpen.set(true)" title="Active Git Profile (click to manage)">
               <span>Profile: {{ prof.label }}</span>
@@ -155,6 +166,21 @@ import { RepoStore } from '../../core/state/repo.store';
     .profile-pill:hover {
       background: rgba(120, 183, 234, 0.22);
     }
+    .smartview-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 8px;
+      border-radius: 4px;
+      background: rgba(63, 185, 80, 0.14);
+      border: 1px solid rgba(63, 185, 80, 0.35);
+      color: #56d364;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .smartview-pill:hover {
+      background: rgba(63, 185, 80, 0.25);
+    }
     .prof-user {
       color: var(--text-secondary);
     }
@@ -162,4 +188,19 @@ import { RepoStore } from '../../core/state/repo.store';
 })
 export class StatusBarComponent {
   readonly store = inject(RepoStore);
+
+  async copySmartViewLink(): Promise<void> {
+    const url = this.store.getSmartViewUrl();
+    try {
+      const desktop = (window as any).gitworldDesktop;
+      if (desktop?.copyText) {
+        await desktop.copyText(url);
+      } else {
+        await navigator.clipboard.writeText(url);
+      }
+      this.store.showToast('success', `Copied SmartView link:\n${url}`);
+    } catch {
+      this.store.showToast('info', url);
+    }
+  }
 }

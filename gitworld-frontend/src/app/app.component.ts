@@ -1,4 +1,4 @@
-import { Component, HostListener, OnInit, inject } from '@angular/core';
+import { Component, HostListener, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { LucideAngularModule } from 'lucide-angular';
 import { RepoStore } from './core/state/repo.store';
@@ -43,9 +43,63 @@ import { CloneModalComponent } from './features/clone-modal/clone-modal.componen
 })
 export class AppComponent implements OnInit {
   readonly store = inject(RepoStore);
+  readonly leftPaneWidth = signal(this.loadPaneWidth('gitworld.leftWidth', 260, 170, 520));
+  readonly rightPaneWidth = signal(this.loadPaneWidth('gitworld.rightWidth', 340, 220, 720));
+  readonly resizingSide = signal<'left' | 'right' | null>(null);
+  private paneResize: { side: 'left' | 'right'; startX: number; startWidth: number } | null = null;
 
   ngOnInit(): void {
     this.store.bootstrap();
+  }
+
+  startPaneResize(side: 'left' | 'right', event: MouseEvent): void {
+    event.preventDefault();
+    this.resizingSide.set(side);
+    this.paneResize = {
+      side,
+      startX: event.clientX,
+      startWidth: side === 'left' ? this.leftPaneWidth() : this.rightPaneWidth()
+    };
+  }
+
+  @HostListener('document:mousemove', ['$event'])
+  onPaneResizeMove(event: MouseEvent): void {
+    if (!this.paneResize) return;
+    const dx = event.clientX - this.paneResize.startX;
+    if (this.paneResize.side === 'left') {
+      const maxW = Math.max(220, Math.min(540, window.innerWidth - 420));
+      this.leftPaneWidth.set(Math.max(170, Math.min(maxW, this.paneResize.startWidth + dx)));
+    } else {
+      const maxW = Math.max(260, Math.min(760, window.innerWidth - 380));
+      this.rightPaneWidth.set(Math.max(220, Math.min(maxW, this.paneResize.startWidth - dx)));
+    }
+  }
+
+  @HostListener('document:mouseup')
+  onPaneResizeEnd(): void {
+    if (!this.paneResize) return;
+    const side = this.paneResize.side;
+    this.paneResize = null;
+    this.resizingSide.set(null);
+    try {
+      if (side === 'left') {
+        localStorage.setItem('gitworld.leftWidth', String(this.leftPaneWidth()));
+      } else {
+        localStorage.setItem('gitworld.rightWidth', String(this.rightPaneWidth()));
+      }
+    } catch {
+    }
+  }
+
+  private loadPaneWidth(key: string, fallback: number, min: number, max: number): number {
+    try {
+      const raw = Number(localStorage.getItem(key));
+      if (Number.isFinite(raw) && raw >= min && raw <= max) {
+        return raw;
+      }
+    } catch {
+    }
+    return fallback;
   }
 
   @HostListener('window:keydown', ['$event'])
@@ -65,6 +119,12 @@ export class AppComponent implements OnInit {
     }
 
     const target = event.target as HTMLElement | null;
+    if (!event.shiftKey && key === 'f' && this.store.activeTabId() && !target?.closest('.xterm')) {
+      event.preventDefault();
+      this.store.openSearch();
+      return;
+    }
+
     if (
       target &&
       (target.tagName === 'INPUT' ||

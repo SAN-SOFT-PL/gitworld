@@ -69,6 +69,10 @@ public class SettingsService {
         this.settingsFile = resolveConfigDir().resolve("settings.json");
     }
 
+    public Path getConfigDir() {
+        return resolveConfigDir();
+    }
+
     private Path resolveConfigDir() {
         String os = System.getProperty("os.name", "").toLowerCase();
         if (os.contains("win")) {

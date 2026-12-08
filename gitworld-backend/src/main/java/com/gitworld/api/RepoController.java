@@ -1,8 +1,12 @@
 package com.gitworld.api;
 
 import com.gitworld.api.dto.GitDtos.*;
+import com.gitworld.config.QuickLinksService;
+import com.gitworld.config.QuickLinksService.QuickLinkDto;
+import com.gitworld.git.CommitSearchService;
 import com.gitworld.git.GitRepositoryService;
 import com.gitworld.workspace.WorkspaceService;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.nio.file.Path;
@@ -14,10 +18,19 @@ public class RepoController {
 
     private final GitRepositoryService gitService;
     private final WorkspaceService workspaceService;
+    private final CommitSearchService searchService;
+    private final QuickLinksService quickLinksService;
 
-    public RepoController(GitRepositoryService gitService, WorkspaceService workspaceService) {
+    public RepoController(
+            GitRepositoryService gitService,
+            WorkspaceService workspaceService,
+            CommitSearchService searchService,
+            QuickLinksService quickLinksService
+    ) {
         this.gitService = gitService;
         this.workspaceService = workspaceService;
+        this.searchService = searchService;
+        this.quickLinksService = quickLinksService;
     }
 
     @GetMapping("/graph")
@@ -28,6 +41,37 @@ public class RepoController {
             @RequestParam(defaultValue = "compact") String mode
     ) throws Exception {
         return gitService.getGraph(repoId, skip, limit, mode);
+    }
+
+    @GetMapping("/search")
+    public CommitSearchResponseDto searchCommits(
+            @PathVariable String repoId,
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "100") int limit
+    ) throws Exception {
+        return searchService.search(repoId, q, limit);
+    }
+
+    public record QuickLinkRequest(String name, String url) {}
+
+    @GetMapping("/quicklinks")
+    public java.util.List<QuickLinkDto> getQuickLinks(@PathVariable String repoId) {
+        return quickLinksService.list(repoId);
+    }
+
+    @PostMapping("/quicklinks")
+    public java.util.List<QuickLinkDto> addQuickLink(@PathVariable String repoId, @RequestBody QuickLinkRequest req) {
+        return quickLinksService.add(repoId, req.name(), req.url());
+    }
+
+    @DeleteMapping("/quicklinks/{linkId}")
+    public java.util.List<QuickLinkDto> deleteQuickLink(@PathVariable String repoId, @PathVariable String linkId) {
+        return quickLinksService.delete(repoId, linkId);
+    }
+
+    @GetMapping("/quicklinks/favicon")
+    public ResponseEntity<byte[]> getQuickLinkFavicon(@PathVariable String repoId, @RequestParam String url) {
+        return quickLinksService.fetchFavicon(url);
     }
 
     @GetMapping("/status")
@@ -107,6 +151,13 @@ public class RepoController {
     @PostMapping("/discard")
     public GitCommandResult discard(@PathVariable String repoId, @RequestBody(required = false) PathsRequest req) {
         return gitService.discard(repoId, req != null ? req.paths() : List.of());
+    }
+
+    public record HunkPatchRequest(String patch, boolean staged, boolean reverse) {}
+
+    @PostMapping("/hunk")
+    public GitCommandResult applyHunk(@PathVariable String repoId, @RequestBody HunkPatchRequest req) {
+        return gitService.applyHunkPatch(repoId, req.patch(), req.staged(), req.reverse());
     }
 
     @PostMapping("/commit")
@@ -236,8 +287,12 @@ public class RepoController {
     }
 
     @PostMapping("/push")
-    public GitCommandResult push(@PathVariable String repoId, @RequestParam(defaultValue = "false") boolean force) {
-        return gitService.push(repoId, force);
+    public GitCommandResult push(
+            @PathVariable String repoId,
+            @RequestParam(defaultValue = "false") boolean force,
+            @RequestParam(required = false) String branch
+    ) {
+        return gitService.push(repoId, force, branch);
     }
 
     @GetMapping("/undo-state")

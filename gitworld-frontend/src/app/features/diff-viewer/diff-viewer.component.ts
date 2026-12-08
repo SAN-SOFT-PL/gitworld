@@ -32,6 +32,7 @@ interface DiffRow {
 
 interface DiffHunk {
   header: string;
+  patch: string;
   rows: DiffRow[];
 }
 
@@ -46,6 +47,7 @@ interface SplitRow {
 
 interface SplitHunk {
   header: string;
+  patch: string;
   rows: SplitRow[];
 }
 
@@ -121,7 +123,25 @@ const EXT_TO_LANG: Record<string, string> = {
           } @else if (mode() === 'inline') {
             @for (hunk of hunks(); track $index) {
               <div class="hunk-block">
-                <div class="hunk-header">{{ hunk.header }}</div>
+                <div class="hunk-header">
+                  <span class="hunk-header-text">{{ hunk.header }}</span>
+                  @if (diff.editable && hunk.patch) {
+                    <div class="hunk-actions">
+                      @if (!diff.staged) {
+                        <button type="button" class="hunk-btn stage" (click)="stageHunk(hunk.patch)" title="Stage this hunk">
+                          Stage Hunk
+                        </button>
+                        <button type="button" class="hunk-btn discard" (click)="discardHunk(hunk.patch)" title="Discard this hunk">
+                          Discard Hunk
+                        </button>
+                      } @else {
+                        <button type="button" class="hunk-btn unstage" (click)="unstageHunk(hunk.patch)" title="Unstage this hunk">
+                          Unstage Hunk
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
                 @for (row of hunk.rows; track $index) {
                   <div class="diff-row" [class]="row.kind">
                     <span class="ln old-ln">{{ row.oldNum ?? '' }}</span>
@@ -135,7 +155,25 @@ const EXT_TO_LANG: Record<string, string> = {
           } @else {
             @for (hunk of splitHunks(); track $index) {
               <div class="hunk-block">
-                <div class="hunk-header">{{ hunk.header }}</div>
+                <div class="hunk-header">
+                  <span class="hunk-header-text">{{ hunk.header }}</span>
+                  @if (diff.editable && hunk.patch) {
+                    <div class="hunk-actions">
+                      @if (!diff.staged) {
+                        <button type="button" class="hunk-btn stage" (click)="stageHunk(hunk.patch)" title="Stage this hunk">
+                          Stage Hunk
+                        </button>
+                        <button type="button" class="hunk-btn discard" (click)="discardHunk(hunk.patch)" title="Discard this hunk">
+                          Discard Hunk
+                        </button>
+                      } @else {
+                        <button type="button" class="hunk-btn unstage" (click)="unstageHunk(hunk.patch)" title="Unstage this hunk">
+                          Unstage Hunk
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
                 @for (row of hunk.rows; track $index) {
                   <div class="split-row">
                     <div class="split-half" [class]="row.leftKind">
@@ -300,12 +338,53 @@ const EXT_TO_LANG: Record<string, string> = {
       background: var(--bg-panel);
     }
     .hunk-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
       padding: 4px 12px;
       background: rgba(88, 166, 255, 0.1);
       border-bottom: 1px solid var(--border-color);
       color: var(--accent-blue);
       font-size: 11.5px;
     }
+    .hunk-header-text {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hunk-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .hunk-btn {
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-family: var(--font-sans);
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .hunk-btn.stage {
+      background: rgba(63, 185, 80, 0.2);
+      color: var(--accent);
+      border: 1px solid rgba(63, 185, 80, 0.45);
+    }
+    .hunk-btn.stage:hover { background: rgba(63, 185, 80, 0.34); }
+    .hunk-btn.unstage {
+      background: rgba(120, 183, 234, 0.2);
+      color: var(--accent-blue);
+      border: 1px solid rgba(120, 183, 234, 0.45);
+    }
+    .hunk-btn.unstage:hover { background: rgba(120, 183, 234, 0.32); }
+    .hunk-btn.discard {
+      background: rgba(248, 81, 73, 0.18);
+      color: var(--accent-red);
+      border: 1px solid rgba(248, 81, 73, 0.45);
+    }
+    .hunk-btn.discard:hover { background: rgba(248, 81, 73, 0.32); }
     .diff-row {
       display: flex;
       align-items: stretch;
@@ -345,6 +424,9 @@ const EXT_TO_LANG: Record<string, string> = {
       padding: 0 10px 0 4px;
       white-space: pre;
       font-family: inherit;
+      user-select: text;
+      -webkit-user-select: text;
+      cursor: text;
     }
     .split-row {
       display: flex;
@@ -525,8 +607,11 @@ export class DiffViewerComponent implements OnDestroy {
 
     const lang = this.detectLanguage(diff.path);
     const lines = diff.content.split('\n');
+    const headerLines: string[] = [];
+    const hunkRawLines: string[][] = [];
     const result: DiffHunk[] = [];
     let currentHunk: DiffHunk | null = null;
+    let currentRaw: string[] | null = null;
     let oldLine = 0;
     let newLine = 0;
 
@@ -535,15 +620,19 @@ export class DiffViewerComponent implements OnDestroy {
         const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(raw);
         oldLine = match ? parseInt(match[1], 10) : 1;
         newLine = match ? parseInt(match[2], 10) : 1;
-        currentHunk = { header: raw, rows: [] };
+        currentHunk = { header: raw, patch: '', rows: [] };
+        currentRaw = [raw];
         result.push(currentHunk);
+        hunkRawLines.push(currentRaw);
         continue;
       }
 
-      if (!currentHunk) {
+      if (!currentHunk || !currentRaw) {
+        headerLines.push(raw);
         continue;
       }
 
+      currentRaw.push(raw);
       if (raw.startsWith('\\ No newline')) {
         continue;
       }
@@ -573,6 +662,15 @@ export class DiffViewerComponent implements OnDestroy {
           kind: 'ctx',
           html: this.highlightCode(code, lang)
         });
+      }
+    }
+
+    const headerPrefix = headerLines.some(l => l.startsWith('diff --git '))
+      ? headerLines.join('\n')
+      : '';
+    if (headerPrefix) {
+      for (let i = 0; i < result.length; i++) {
+        result[i].patch = `${headerPrefix}\n${hunkRawLines[i].join('\n')}\n`;
       }
     }
 
@@ -622,9 +720,28 @@ export class DiffViewerComponent implements OnDestroy {
         }
       }
 
-      return { header: hunk.header, rows: splitRows };
+      return { header: hunk.header, patch: hunk.patch, rows: splitRows };
     });
   });
+
+  stageHunk(patch: string): void {
+    const diff = this.store.activeDiff();
+    if (!diff || !patch) return;
+    this.store.applyHunk(diff.path, patch, false, false, `Stage hunk in ${diff.path}`);
+  }
+
+  unstageHunk(patch: string): void {
+    const diff = this.store.activeDiff();
+    if (!diff || !patch) return;
+    this.store.applyHunk(diff.path, patch, true, true, `Unstage hunk in ${diff.path}`);
+  }
+
+  discardHunk(patch: string): void {
+    const diff = this.store.activeDiff();
+    if (!diff || !patch) return;
+    if (!window.confirm(`Discard this hunk in "${diff.path}"?`)) return;
+    this.store.applyHunk(diff.path, patch, false, true, `Discard hunk in ${diff.path}`);
+  }
 
   private detectLanguage(path: string): string | undefined {
     const ext = path.split('.').pop()?.toLowerCase();

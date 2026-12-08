@@ -116,4 +116,18 @@ public final class GitDtos {
             boolean oursDeleted,
             boolean theirsDeleted
     ) {}
+
+    public record CommitSearchHitDto(
+            String sha,
+            String shortSha,
+            String message,
+            String authorName,
+            long timestamp
+    ) {}
+
+    public record CommitSearchResponseDto(
+            String query,
+            int totalMatches,
+            List<CommitSearchHitDto> hits
+    ) {}
 }

@@ -338,6 +338,20 @@ public class GitRepositoryService {
         return trackedRes;
     }
 
+    public GitCommandResult applyHunkPatch(String repoId, String patch, boolean staged, boolean reverse) {
+        if (patch == null || patch.isBlank()) {
+            return new GitCommandResult(false, "", "Empty hunk patch", 1);
+        }
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        if (staged && reverse) {
+            return cli.runWithStdin(repoDir, patch, "apply", "--cached", "--reverse", "--whitespace=nowarn", "-");
+        }
+        if (!staged && reverse) {
+            return cli.runWithStdin(repoDir, patch, "apply", "--reverse", "--whitespace=nowarn", "-");
+        }
+        return cli.runWithStdin(repoDir, patch, "apply", "--cached", "--whitespace=nowarn", "-");
+    }
+
     public GitCommandResult commit(String repoId, String message, boolean amend) {
         Path repoDir = workspaceService.requireRepoPath(repoId);
         if (message == null || message.isBlank()) {
@@ -648,20 +662,39 @@ public class GitRepositoryService {
     }
 
     public GitCommandResult push(String repoId, boolean force) {
+        return push(repoId, force, null);
+    }
+
+    public GitCommandResult push(String repoId, boolean force, String branch) {
         Path repoDir = workspaceService.requireRepoPath(repoId);
+        if (branch != null && !branch.isBlank()) {
+            String b = branch.trim();
+            String remote = resolveBranchRemote(repoDir, b);
+            return force
+                    ? cli.runTracked(repoId, repoDir, "push", "--force", "-u", remote, b)
+                    : cli.runTracked(repoId, repoDir, "push", "-u", remote, b);
+        }
         GitCommandResult res = force
                 ? cli.runTracked(repoId, repoDir, "push", "--force")
                 : cli.runTracked(repoId, repoDir, "push");
         if (!res.success() && res.stderr().contains("no upstream branch")) {
             GitCommandResult branchRes = cli.run(repoDir, "rev-parse", "--abbrev-ref", "HEAD");
             if (branchRes.success() && !branchRes.stdout().isBlank()) {
-                String branch = branchRes.stdout().trim();
+                String current = branchRes.stdout().trim();
                 return force
-                        ? cli.runTracked(repoId, repoDir, "push", "--force", "-u", "origin", branch)
-                        : cli.runTracked(repoId, repoDir, "push", "-u", "origin", branch);
+                        ? cli.runTracked(repoId, repoDir, "push", "--force", "-u", "origin", current)
+                        : cli.runTracked(repoId, repoDir, "push", "-u", "origin", current);
             }
         }
         return res;
+    }
+
+    private String resolveBranchRemote(Path repoDir, String branch) {
+        GitCommandResult res = cli.run(repoDir, "config", "--get", "branch." + branch + ".remote");
+        if (res.success() && !res.stdout().isBlank()) {
+            return res.stdout().trim();
+        }
+        return "origin";
     }
 
     public boolean cancelOperation(String repoId) {

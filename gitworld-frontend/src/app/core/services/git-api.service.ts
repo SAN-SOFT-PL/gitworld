@@ -4,10 +4,12 @@ import { Observable, Subject } from 'rxjs';
 import {
   AppSettings,
   CommitDetails,
+  CommitSearchResponse,
   DiffResponse,
   ConflictFile,
   GitCommandResult,
   GraphResponse,
+  QuickLink,
   RefsResponse,
   RepoTab,
   StatusResponse,
@@ -28,6 +30,7 @@ declare global {
 export class GitApiService {
   private token = '';
   private apiBase = '';
+  private smartViewFlag = false;
   private ws: WebSocket | null = null;
   readonly repoRefresh$ = new Subject<string>();
   readonly cloneProgress$ = new Subject<{ line: string; percent: number | null }>();
@@ -35,14 +38,30 @@ export class GitApiService {
   constructor(private http: HttpClient) {}
 
   async init(): Promise<void> {
+    const params = new URLSearchParams(window.location.search);
+    this.smartViewFlag = params.get('smartview') === '1';
     if (window.gitworldDesktop) {
       const cfg = await window.gitworldDesktop.getConfig();
       this.token = cfg.token || '';
       this.apiBase = cfg.apiBase || '';
-    } else if (window.location.port === '4200') {
-      this.apiBase = 'http://127.0.0.1:8080';
+    } else {
+      const urlToken = params.get('token');
+      if (urlToken) {
+        this.token = urlToken;
+      }
+      if (window.location.port === '4200') {
+        this.apiBase = 'http://127.0.0.1:8080';
+      }
     }
     this.connectEventsWebSocket();
+  }
+
+  isSmartView(): boolean {
+    return this.smartViewFlag;
+  }
+
+  getHttpBaseUrl(): string {
+    return this.apiBase || window.location.origin;
   }
 
   getToken(): string {
@@ -244,6 +263,40 @@ export class GitApiService {
     );
   }
 
+  searchCommits(repoId: string, query: string, limit = 100): Observable<CommitSearchResponse> {
+    return this.http.get<CommitSearchResponse>(
+      this.url(`/api/repos/${repoId}/search?q=${encodeURIComponent(query)}&limit=${limit}`),
+      { headers: this.headers() }
+    );
+  }
+
+  getQuickLinks(repoId: string): Observable<QuickLink[]> {
+    return this.http.get<QuickLink[]>(
+      this.url(`/api/repos/${repoId}/quicklinks`),
+      { headers: this.headers() }
+    );
+  }
+
+  addQuickLink(repoId: string, name: string, url: string): Observable<QuickLink[]> {
+    return this.http.post<QuickLink[]>(
+      this.url(`/api/repos/${repoId}/quicklinks`),
+      { name, url },
+      { headers: this.headers() }
+    );
+  }
+
+  deleteQuickLink(repoId: string, linkId: string): Observable<QuickLink[]> {
+    return this.http.delete<QuickLink[]>(
+      this.url(`/api/repos/${repoId}/quicklinks/${encodeURIComponent(linkId)}`),
+      { headers: this.headers() }
+    );
+  }
+
+  quickLinkFaviconUrl(repoId: string, targetUrl: string): string {
+    const tokenParam = this.token ? `&token=${encodeURIComponent(this.token)}` : '';
+    return this.url(`/api/repos/${repoId}/quicklinks/favicon?url=${encodeURIComponent(targetUrl)}${tokenParam}`);
+  }
+
   getStatus(repoId: string): Observable<StatusResponse> {
     return this.http.get<StatusResponse>(this.url(`/api/repos/${repoId}/status`), { headers: this.headers() });
   }
@@ -318,6 +371,14 @@ export class GitApiService {
 
   discard(repoId: string, paths: string[] = []): Observable<GitCommandResult> {
     return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/discard`), { paths }, { headers: this.headers() });
+  }
+
+  applyHunk(repoId: string, patch: string, staged: boolean, reverse: boolean): Observable<GitCommandResult> {
+    return this.http.post<GitCommandResult>(
+      this.url(`/api/repos/${repoId}/hunk`),
+      { patch, staged, reverse },
+      { headers: this.headers() }
+    );
   }
 
   commit(repoId: string, message: string, amend: boolean): Observable<GitCommandResult> {
@@ -418,8 +479,11 @@ export class GitApiService {
     return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/pull?mode=${mode}`), {}, { headers: this.headers() });
   }
 
-  push(repoId: string, force = false): Observable<GitCommandResult> {
-    const q = force ? '?force=true' : '';
+  push(repoId: string, force = false, branch?: string): Observable<GitCommandResult> {
+    const params: string[] = [];
+    if (force) params.push('force=true');
+    if (branch) params.push(`branch=${encodeURIComponent(branch)}`);
+    const q = params.length ? `?${params.join('&')}` : '';
     return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/push${q}`), {}, { headers: this.headers() });
   }
 

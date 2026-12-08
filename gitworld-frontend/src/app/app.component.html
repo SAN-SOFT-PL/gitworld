@@ -4,9 +4,19 @@
 
   @if (store.activeTabId()) {
     <div class="workspace-body">
-      <aside class="left-pane">
-        <app-left-sidebar />
-      </aside>
+      @if (!store.smartView()) {
+        <aside
+          class="left-pane"
+          [class.collapsed]="!!store.activeDiff() || !!store.activeConflict()"
+          [class.resizing]="resizingSide() === 'left'"
+          [style.width.px]="(store.activeDiff() || store.activeConflict()) ? 0 : leftPaneWidth()"
+        >
+          <app-left-sidebar />
+          @if (!store.activeDiff() && !store.activeConflict()) {
+            <div class="pane-resizer pane-resizer-left" (mousedown)="startPaneResize('left', $event)" title="Drag to resize left panel"></div>
+          }
+        </aside>
+      }
 
       <main class="center-pane">
         @if (store.activeConflict()) {
@@ -28,7 +38,8 @@
         }
       </main>
 
-      <aside class="right-pane">
+      <aside class="right-pane" [class.resizing]="resizingSide() === 'right'" [style.width.px]="rightPaneWidth()">
+        <div class="pane-resizer pane-resizer-right" (mousedown)="startPaneResize('right', $event)" title="Drag to resize right panel"></div>
         <app-right-sidebar />
       </aside>
     </div>

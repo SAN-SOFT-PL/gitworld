@@ -42,6 +42,41 @@ public class GitCliExecutor {
         return runTracked(null, repoDir, args);
     }
 
+    public GitCommandResult runWithStdin(Path repoDir, String stdinText, String... args) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add("git");
+        for (String arg : args) {
+            cmd.add(arg);
+        }
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(repoDir.toFile());
+        pb.environment().put("GIT_TERMINAL_PROMPT", "0");
+        pb.environment().put("GIT_EDITOR", "true");
+        try {
+            Process process = pb.start();
+            try (var out = process.getOutputStream()) {
+                out.write((stdinText == null ? "" : stdinText).getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+            StringBuilder stdout = new StringBuilder();
+            StringBuilder stderr = new StringBuilder();
+            Thread outThread = Thread.startVirtualThread(() -> readStream(process.getInputStream(), stdout, null));
+            Thread errThread = Thread.startVirtualThread(() -> readStream(process.getErrorStream(), stderr, null));
+            boolean finished = process.waitFor(DEFAULT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                return new GitCommandResult(false, stdout.toString(), "Git command timed out", -1);
+            }
+            outThread.join(2000);
+            errThread.join(2000);
+            int exitCode = process.exitValue();
+            return new GitCommandResult(exitCode == 0, stdout.toString().trim(), stderr.toString().trim(), exitCode);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            return new GitCommandResult(false, "", e.getMessage(), -1);
+        }
+    }
+
     public GitCommandResult runTracked(String repoId, Path repoDir, String... args) {
         return runStreaming(repoId, repoDir, DEFAULT_TIMEOUT_SECONDS, null, args);
     }

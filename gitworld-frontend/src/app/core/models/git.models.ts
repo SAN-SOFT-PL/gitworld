@@ -178,3 +178,23 @@ export interface TerminalTab {
   isAi: boolean;
   initialCommand?: string;
 }
+
+export interface CommitSearchHit {
+  sha: string;
+  shortSha: string;
+  message: string;
+  authorName: string;
+  timestamp: number;
+}
+
+export interface CommitSearchResponse {
+  query: string;
+  totalMatches: number;
+  hits: CommitSearchHit[];
+}
+
+export interface QuickLink {
+  id: string;
+  name: string;
+  url: string;
+}

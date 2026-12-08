@@ -7,6 +7,7 @@ import {
   CommitNode,
   ConflictFile,
   GitCommandResult,
+  QuickLink,
   RecentRepo,
   RefsResponse,
   RepoTab,
@@ -33,6 +34,7 @@ export class RepoStore {
 
   readonly status = signal<StatusResponse | null>(null);
   readonly refs = signal<RefsResponse | null>(null);
+  readonly quickLinks = signal<QuickLink[]>([]);
 
   readonly selectedMode = signal<'WIP' | 'COMMIT'>('WIP');
   readonly selectedCommitSha = signal<string | null>(null);
@@ -58,12 +60,15 @@ export class RepoStore {
   readonly busyAction = signal<string | null>(null);
   readonly toast = signal<ToastNotice | null>(null);
   readonly terminalOpen = signal(false);
+  readonly smartView = signal(false);
   readonly graphMode = signal<'compact' | 'full'>(this.loadGraphMode());
   readonly terminalTabs = signal<TerminalTab[]>([]);
   readonly activeTerminalTabId = signal<string | null>(null);
   private terminalTabSeq = 0;
   readonly folderPickerOpen = signal(false);
   readonly cloneModalOpen = signal(false);
+  readonly searchOpen = signal(false);
+  readonly searchFocusSeq = signal(0);
   readonly cloneLogs = signal<string[]>([]);
   readonly clonePercent = signal<number | null>(null);
   readonly settingsOpen = signal(false);
@@ -134,12 +139,23 @@ export class RepoStore {
 
   async bootstrap(): Promise<void> {
     await this.api.init();
+    this.smartView.set(this.api.isSmartView());
     try {
       const s = await firstValueFrom(this.api.getSettings());
       this.settings.set(s);
     } catch {
     }
     await this.loadTabs();
+  }
+
+  getSmartViewUrl(): string {
+    const base = this.api.getHttpBaseUrl().replace(/\/+$/, '');
+    const token = this.api.getToken();
+    const tabId = this.activeTabId();
+    const qs = new URLSearchParams({ smartview: '1' });
+    if (token) qs.set('token', token);
+    if (tabId) qs.set('tab', tabId);
+    return `${base}/?${qs.toString()}`;
   }
 
   async saveSettings(next: Partial<AppSettings>): Promise<void> {
@@ -162,8 +178,12 @@ export class RepoStore {
     const snapshot = await firstValueFrom(this.api.getTabs());
     this.tabs.set(snapshot.tabs);
     this.recentRepos.set(snapshot.recentRepos || []);
-    this.activeTabId.set(snapshot.activeTabId);
-    if (snapshot.activeTabId) {
+    const urlTab = new URLSearchParams(window.location.search).get('tab');
+    const targetTabId = (urlTab && snapshot.tabs.some(t => t.id === urlTab))
+      ? urlTab
+      : snapshot.activeTabId;
+    this.activeTabId.set(targetTabId);
+    if (targetTabId) {
       await this.refreshActiveRepo(true);
     }
   }
@@ -245,11 +265,12 @@ export class RepoStore {
     const id = this.activeTabId();
     if (!id) return;
 
-    const [graphRes, statusRes, refsRes, undoRes] = await Promise.all([
+    const [graphRes, statusRes, refsRes, undoRes, linksRes] = await Promise.all([
       firstValueFrom(this.api.getGraph(id, 0, resetGraph ? 500 : Math.max(500, this.commits().length), this.graphMode())),
       firstValueFrom(this.api.getStatus(id)),
       firstValueFrom(this.api.getRefs(id)),
-      firstValueFrom(this.api.getUndoState(id)).catch(() => ({ canUndo: false, canRedo: false, undoLabel: '', redoLabel: '' }))
+      firstValueFrom(this.api.getUndoState(id)).catch(() => ({ canUndo: false, canRedo: false, undoLabel: '', redoLabel: '' })),
+      firstValueFrom(this.api.getQuickLinks(id)).catch(() => [] as QuickLink[])
     ]);
 
     this.commits.set(graphRes.commits);
@@ -259,6 +280,7 @@ export class RepoStore {
     this.status.set(statusRes);
     this.refs.set(refsRes);
     this.undoState.set(undoRes);
+    this.quickLinks.set(linksRes);
 
     // Update current tab badge
     this.tabs.update(list =>
@@ -301,6 +323,29 @@ export class RepoStore {
     }
   }
 
+  openSearch(): void {
+    if (!this.activeTabId()) return;
+    this.searchOpen.set(true);
+    this.searchFocusSeq.update(n => n + 1);
+  }
+
+  closeSearch(): void {
+    this.searchOpen.set(false);
+  }
+
+  async ensureCommitLoaded(sha: string): Promise<boolean> {
+    if (this.commits().some(c => c.sha === sha)) return true;
+    let pages = 0;
+    while (this.hasMoreCommits() && pages < 12) {
+      await this.loadMoreCommits();
+      pages++;
+      if (this.commits().some(c => c.sha === sha)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async scrollToHead(): Promise<void> {
     const sha = this.headSha();
     if (!sha) return;
@@ -312,6 +357,28 @@ export class RepoStore {
       el = document.querySelector(`[data-sha="${sha}"]`);
     }
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  async addQuickLink(name: string, url: string): Promise<void> {
+    const id = this.activeTabId();
+    if (!id) return;
+    try {
+      const updated = await firstValueFrom(this.api.addQuickLink(id, name, url));
+      this.quickLinks.set(updated);
+      this.showToast('success', 'Quick link added');
+    } catch (err: any) {
+      this.showToast('error', err?.error?.error || 'Failed to add quick link');
+    }
+  }
+
+  async deleteQuickLink(linkId: string): Promise<void> {
+    const id = this.activeTabId();
+    if (!id) return;
+    try {
+      const updated = await firstValueFrom(this.api.deleteQuickLink(id, linkId));
+      this.quickLinks.set(updated);
+    } catch {
+    }
   }
 
   checkoutRemoteBranch(remoteBranch: string): void {
@@ -369,6 +436,24 @@ export class RepoStore {
     this.activeDiff.set(null);
   }
 
+  async applyHunk(path: string, patch: string, staged: boolean, reverse: boolean, label: string): Promise<void> {
+    const res = await this.runGitAction(label, id => firstValueFrom(this.api.applyHunk(id, patch, staged, reverse)));
+    if (res?.success) {
+      const id = this.activeTabId();
+      if (!id) return;
+      try {
+        const refreshed = await firstValueFrom(this.api.getWorkingDiff(id, path, staged));
+        if (refreshed.content && refreshed.content.trim().length > 0) {
+          this.activeDiff.set({ ...refreshed, editable: true, staged });
+        } else {
+          this.activeDiff.set(null);
+        }
+      } catch {
+        this.activeDiff.set(null);
+      }
+    }
+  }
+
   async openConflictResolver(path: string): Promise<void> {
     const id = this.activeTabId();
     if (!id) return;
@@ -420,6 +505,10 @@ export class RepoStore {
 
   async redo(): Promise<void> {
     await this.runGitAction('Redo', id => firstValueFrom(this.api.redo(id)));
+  }
+
+  async pushBranch(branch: string, force = false): Promise<void> {
+    await this.runGitAction(`Push ${branch}`, id => firstValueFrom(this.api.push(id, force, branch)));
   }
 
   async pushActiveRepo(force = false): Promise<void> {

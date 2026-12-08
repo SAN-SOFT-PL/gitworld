@@ -16,11 +16,22 @@
 }
 
 .left-pane {
-  width: 260px;
-  min-width: 200px;
-  max-width: 380px;
+  position: relative;
   height: 100%;
   flex-shrink: 0;
+  overflow: hidden;
+  transition: width 0.18s ease, opacity 0.15s ease;
+}
+
+.left-pane.resizing,
+.right-pane.resizing {
+  transition: none;
+}
+
+.left-pane.collapsed {
+  width: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .center-pane {
@@ -39,11 +50,36 @@
 }
 
 .right-pane {
-  width: 340px;
-  min-width: 260px;
-  max-width: 480px;
+  position: relative;
   height: 100%;
   flex-shrink: 0;
+}
+
+.pane-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 20;
+}
+
+.pane-resizer-left {
+  right: -3px;
+}
+
+.pane-resizer-right {
+  left: -3px;
+}
+
+.pane-resizer:hover::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: var(--accent-blue);
 }
 
 .empty-workspace {
@@ -189,11 +225,6 @@
   color: var(--text-primary);
   white-space: pre-wrap;
   word-break: break-word;
-  opacity: 0.3;
-  transition: opacity 0.18s ease;
-}
-
-.toast:hover {
   opacity: 1;
 }
 
@@ -203,7 +234,7 @@
 
 .toast.error {
   border-color: var(--accent-red);
-  color: #ffdcd7;
+  color: var(--accent-red);
 }
 
 .toast.info {

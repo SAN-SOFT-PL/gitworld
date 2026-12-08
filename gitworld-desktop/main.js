@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -148,6 +148,25 @@ function createWindow() {
 
   mainWindow.setMenuBarVisibility(false);
 
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const hasSelection = !!(params.selectionText && params.selectionText.length > 0);
+    if (params.isEditable) {
+      Menu.buildFromTemplate([
+        { role: 'cut' },
+        { role: 'copy', enabled: hasSelection },
+        { role: 'paste' },
+        { type: 'separator' },
+        { role: 'selectAll' }
+      ]).popup({ window: mainWindow });
+    } else if (hasSelection) {
+      Menu.buildFromTemplate([
+        { role: 'copy' },
+        { type: 'separator' },
+        { role: 'selectAll' }
+      ]).popup({ window: mainWindow });
+    }
+  });
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://') || url.startsWith('http://')) {
       shell.openExternal(url);
@@ -199,6 +218,18 @@ ipcMain.handle('app:getConfig', () => {
 
 ipcMain.handle('app:copyText', (_event, text) => {
   clipboard.writeText(String(text || ''));
+  return true;
+});
+
+ipcMain.handle('app:openFilePath', async (_event, fullPath) => {
+  if (!fullPath) return false;
+  const err = await shell.openPath(String(fullPath));
+  return !err;
+});
+
+ipcMain.handle('app:showInFolder', (_event, fullPath) => {
+  if (!fullPath) return false;
+  shell.showItemInFolder(String(fullPath));
   return true;
 });
 
