@@ -36,6 +36,20 @@ public class RepoEventsWebSocketHandler extends TextWebSocketHandler {
         broadcastJson(Map.of("type", "CLONE_PROGRESS", "line", line == null ? "" : line, "percent", percent));
     }
 
+    public void broadcastSessionUpdated(String sessionId) {
+        broadcastJson(Map.of("type", "SESSION_UPDATED", "sessionId", sessionId == null ? "" : sessionId));
+    }
+
+    public void broadcastSessionFocus(String sessionId, String filePath, Integer line, String side) {
+        java.util.Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("type", "SESSION_FOCUS");
+        payload.put("sessionId", sessionId == null ? "" : sessionId);
+        payload.put("filePath", filePath == null ? "" : filePath);
+        if (line != null) payload.put("line", line);
+        if (side != null) payload.put("side", side);
+        broadcastJson(payload);
+    }
+
     private void broadcastJson(Map<String, Object> body) {
         try {
             String payload = objectMapper.writeValueAsString(body);

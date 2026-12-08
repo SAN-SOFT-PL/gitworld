@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -26,6 +26,20 @@ function findBackendJar() {
     }
   }
   return null;
+}
+
+function findMcpScript() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'mcp', 'index.mjs'),
+    path.join(__dirname, 'resources', 'mcp', 'index.mjs'),
+    path.join(__dirname, '..', 'gitworld-mcp', 'index.mjs')
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return p;
+    }
+  }
+  return '';
 }
 
 function getFreePort() {
@@ -101,14 +115,20 @@ async function startBackend() {
   }
   backendPort = await getFreePort();
   const javaBin = findJavaBin();
+  const mcpScript = findMcpScript();
 
-  let startupError = '';
-  backendProcess = spawn(javaBin, [
+  const javaArgs = [
     '-jar', jarPath,
     `--server.port=${backendPort}`,
     '--server.address=127.0.0.1',
     `--gitworld.auth.token=${appToken}`
-  ], {
+  ];
+  if (mcpScript) {
+    javaArgs.push(`--gitworld.mcp.path=${mcpScript}`);
+  }
+
+  let startupError = '';
+  backendProcess = spawn(javaBin, javaArgs, {
     stdio: ['ignore', 'pipe', 'pipe']
   });
 
@@ -147,6 +167,25 @@ function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
+
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const hasSelection = !!(params.selectionText && params.selectionText.length > 0);
+    if (params.isEditable) {
+      Menu.buildFromTemplate([
+        { role: 'cut' },
+        { role: 'copy', enabled: hasSelection },
+        { role: 'paste' },
+        { type: 'separator' },
+        { role: 'selectAll' }
+      ]).popup({ window: mainWindow });
+    } else if (hasSelection) {
+      Menu.buildFromTemplate([
+        { role: 'copy' },
+        { type: 'separator' },
+        { role: 'selectAll' }
+      ]).popup({ window: mainWindow });
+    }
+  });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://') || url.startsWith('http://')) {
@@ -199,6 +238,18 @@ ipcMain.handle('app:getConfig', () => {
 
 ipcMain.handle('app:copyText', (_event, text) => {
   clipboard.writeText(String(text || ''));
+  return true;
+});
+
+ipcMain.handle('app:openFilePath', async (_event, fullPath) => {
+  if (!fullPath) return false;
+  const err = await shell.openPath(String(fullPath));
+  return !err;
+});
+
+ipcMain.handle('app:showInFolder', (_event, fullPath) => {
+  if (!fullPath) return false;
+  shell.showItemInFolder(String(fullPath));
   return true;
 });
 

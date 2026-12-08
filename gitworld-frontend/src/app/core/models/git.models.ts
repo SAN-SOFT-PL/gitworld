@@ -178,3 +178,73 @@ export interface TerminalTab {
   isAi: boolean;
   initialCommand?: string;
 }
+
+export interface CommitSearchHit {
+  sha: string;
+  shortSha: string;
+  message: string;
+  authorName: string;
+  timestamp: number;
+}
+
+export interface CommitSearchResponse {
+  query: string;
+  totalMatches: number;
+  hits: CommitSearchHit[];
+}
+
+export interface QuickLink {
+  id: string;
+  name: string;
+  url: string;
+}
+
+export interface ReviewReply {
+  id: string;
+  author: string;
+  message: string;
+  createdAt: string;
+}
+
+export interface ReviewComment {
+  id: string;
+  sessionId: string;
+  repoPath: string;
+  filePath: string;
+  line?: number | null;
+  endLine?: number | null;
+  side: string;
+  commitSha?: string | null;
+  hunkHeader?: string | null;
+  codeSnippet?: string | null;
+  author: string;
+  text: string;
+  status: 'open' | 'resolved';
+  replies: ReviewReply[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SmartSession {
+  id: string;
+  title: string;
+  repoId: string;
+  repoPath: string;
+  activeFile?: string | null;
+  activeLine?: number | null;
+  activeSide?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SmartSessionSummary extends SmartSession {
+  openCount: number;
+  totalCount: number;
+}
+
+export interface SymbolMatch {
+  path: string;
+  line: number;
+  kind: 'definition' | 'file' | 'usage';
+  preview: string;
+}

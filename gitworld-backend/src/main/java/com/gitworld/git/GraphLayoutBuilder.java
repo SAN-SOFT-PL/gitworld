@@ -85,7 +85,7 @@ public class GraphLayoutBuilder {
             int lane = indexOfSha(activeLanes, sha);
             String color;
             if (lane == -1) {
-                lane = fullMode ? activeLanes.size() : firstFreeLane(activeLanes);
+                lane = firstFreeLane(activeLanes);
                 color = fullMode ? LANE_COLORS.get((colorSeq++) % LANE_COLORS.size()) : colorForLane(lane);
                 setLane(activeLanes, lane, null);
             } else {
@@ -114,6 +114,11 @@ public class GraphLayoutBuilder {
             List<GraphEdgeDto> outgoingEdges = new ArrayList<>();
             for (int pIdx = 0; pIdx < parentIds.size(); pIdx++) {
                 String parentSha = parentIds.get(pIdx);
+                if (fullMode && pIdx == 0 && (lane >= activeLanes.size() || activeLanes.get(lane) == null)) {
+                    setLane(activeLanes, lane, new LaneSlot(parentSha, color));
+                    outgoingEdges.add(new GraphEdgeDto(sha, parentSha, lane, lane, color));
+                    continue;
+                }
                 int targetLane = indexOfSha(activeLanes, parentSha);
                 String edgeColor;
                 if (targetLane == -1) {
@@ -122,7 +127,7 @@ public class GraphLayoutBuilder {
                         targetLane = lane;
                         targetColor = color;
                     } else {
-                        targetLane = fullMode ? activeLanes.size() : firstFreeLane(activeLanes);
+                        targetLane = firstFreeLane(activeLanes);
                         targetColor = fullMode ? LANE_COLORS.get((colorSeq++) % LANE_COLORS.size()) : colorForLane(targetLane);
                     }
                     setLane(activeLanes, targetLane, new LaneSlot(parentSha, targetColor));

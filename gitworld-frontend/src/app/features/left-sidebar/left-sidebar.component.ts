@@ -23,6 +23,70 @@ import { RepoStore } from '../../core/state/repo.store';
       </div>
 
       <div class="sections">
+        <!-- QUICK LINKS -->
+        <div class="section">
+          <div class="section-header" (click)="quickLinksOpen.set(!quickLinksOpen())">
+            <lucide-icon [name]="quickLinksOpen() ? 'chevron-down' : 'chevron-right'" [size]="13"></lucide-icon>
+            <span class="title">QUICK LINKS</span>
+            <span class="count">{{ filteredQuickLinks().length }}</span>
+            <button class="mini-add" title="Add Quick Link" (click)="toggleAddQuickLink($event)">
+              <lucide-icon name="plus" [size]="12"></lucide-icon>
+            </button>
+          </div>
+          @if (quickLinksOpen()) {
+            <div class="section-body">
+              @if (addingQuickLink()) {
+                <div class="ql-add-form" (click)="$event.stopPropagation()">
+                  <input
+                    type="text"
+                    class="ql-input"
+                    [ngModel]="qlName()"
+                    (ngModelChange)="qlName.set($event)"
+                    (keydown.escape)="cancelAddQuickLink()"
+                    placeholder="Name (e.g. Miro, Confluence)"
+                  />
+                  <input
+                    type="text"
+                    class="ql-input"
+                    [ngModel]="qlUrl()"
+                    (ngModelChange)="qlUrl.set($event)"
+                    (keydown.enter)="submitQuickLink()"
+                    (keydown.escape)="cancelAddQuickLink()"
+                    placeholder="https://..."
+                  />
+                  <div class="ql-form-actions">
+                    <button type="button" class="ql-btn-cancel" (click)="cancelAddQuickLink()">Cancel</button>
+                    <button type="button" class="ql-btn-add" [disabled]="!qlUrl().trim()" (click)="submitQuickLink()">Add</button>
+                  </div>
+                </div>
+              }
+              @for (ql of filteredQuickLinks(); track ql.id) {
+                <div class="item ql-item" (click)="openQuickLink(ql.url)" [title]="ql.url">
+                  @if (!failedFavicons().has(ql.id)) {
+                    <img
+                      class="ql-favicon"
+                      [src]="faviconUrl(ql.url)"
+                      alt=""
+                      (error)="markFaviconFailed(ql.id)"
+                    />
+                  } @else {
+                    <lucide-icon name="external-link" [size]="13" class="icon"></lucide-icon>
+                  }
+                  <span class="label">{{ ql.name }}</span>
+                  <div class="item-actions" (click)="$event.stopPropagation()">
+                    <button title="Remove quick link" (click)="removeQuickLink(ql.id)">
+                      <lucide-icon name="trash-2" [size]="11"></lucide-icon>
+                    </button>
+                  </div>
+                </div>
+              }
+              @if (filteredQuickLinks().length === 0 && !addingQuickLink()) {
+                <div class="ql-empty">No quick links yet — click + to add</div>
+              }
+            </div>
+          }
+        </div>
+
         <!-- LOCAL BRANCHES -->
         <div class="section">
           <div class="section-header" (click)="localOpen.set(!localOpen())">
@@ -291,6 +355,57 @@ import { RepoStore } from '../../core/state/repo.store';
       background: rgba(255, 255, 255, 0.12);
       color: var(--text-primary);
     }
+    .ql-add-form {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 6px 10px 8px;
+      background: rgba(148, 163, 184, 0.06);
+      border-bottom: 1px solid var(--border-color);
+    }
+    .ql-input {
+      width: 100%;
+      padding: 4px 7px;
+      font-size: 11.5px;
+      border-radius: 5px;
+    }
+    .ql-form-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .ql-btn-cancel,
+    .ql-btn-add {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 4px;
+    }
+    .ql-btn-cancel {
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--text-secondary);
+    }
+    .ql-btn-add {
+      background: var(--accent-blue);
+      color: #09101c;
+      font-weight: 700;
+    }
+    .ql-btn-add:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .ql-favicon {
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      flex-shrink: 0;
+      object-fit: contain;
+    }
+    .ql-empty {
+      padding: 5px 14px 7px;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-style: italic;
+    }
   `]
 })
 export class LeftSidebarComponent {
@@ -299,10 +414,21 @@ export class LeftSidebarComponent {
   private readonly prompt = inject(PromptDialogService);
 
   readonly filterText = signal('');
+  readonly quickLinksOpen = signal(true);
+  readonly addingQuickLink = signal(false);
+  readonly qlName = signal('');
+  readonly qlUrl = signal('');
+  readonly failedFavicons = signal<Set<string>>(new Set());
   readonly localOpen = signal(true);
   readonly remotesOpen = signal(true);
   readonly tagsOpen = signal(true);
   readonly stashesOpen = signal(true);
+
+  readonly filteredQuickLinks = computed(() => {
+    const q = this.filterText().trim().toLowerCase();
+    const list = this.store.quickLinks();
+    return q ? list.filter(l => l.name.toLowerCase().includes(q) || l.url.toLowerCase().includes(q)) : list;
+  });
 
   readonly filteredLocalBranches = computed(() => {
     const q = this.filterText().trim().toLowerCase();
@@ -329,6 +455,50 @@ export class LeftSidebarComponent {
   });
 
   readonly stashes = computed(() => this.store.refs()?.stashes ?? []);
+
+  toggleAddQuickLink(event: MouseEvent): void {
+    event.stopPropagation();
+    this.quickLinksOpen.set(true);
+    this.addingQuickLink.update(v => !v);
+    if (!this.addingQuickLink()) {
+      this.qlName.set('');
+      this.qlUrl.set('');
+    }
+  }
+
+  cancelAddQuickLink(): void {
+    this.addingQuickLink.set(false);
+    this.qlName.set('');
+    this.qlUrl.set('');
+  }
+
+  async submitQuickLink(): Promise<void> {
+    const url = this.qlUrl().trim();
+    if (!url) return;
+    await this.store.addQuickLink(this.qlName().trim(), url);
+    this.cancelAddQuickLink();
+  }
+
+  openQuickLink(url: string): void {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  removeQuickLink(id: string): void {
+    this.store.deleteQuickLink(id);
+  }
+
+  faviconUrl(targetUrl: string): string {
+    const repoId = this.store.activeTabId();
+    return repoId ? this.api.quickLinkFaviconUrl(repoId, targetUrl) : '';
+  }
+
+  markFaviconFailed(id: string): void {
+    this.failedFavicons.update(set => {
+      const next = new Set(set);
+      next.add(id);
+      return next;
+    });
+  }
 
   checkoutBranch(name: string): void {
     this.store.runGitAction(`Checkout ${name}`, id => firstValueFrom(this.api.checkout(id, name)));
