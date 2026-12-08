@@ -54,10 +54,33 @@ import { RepoStore } from '../../core/state/repo.store';
                 (keydown.enter)="submit()"
               />
             </div>
+
+            @if (cloning() || store.cloneLogs().length > 0) {
+              <div class="clone-progress-box">
+                <div class="progress-head">
+                  <span>{{ cloning() ? 'Cloning progress' : 'Output' }}</span>
+                  <span class="progress-pct">
+                    {{ store.clonePercent() !== null ? store.clonePercent() + '%' : (cloning() ? 'Working...' : '') }}
+                  </span>
+                </div>
+                <div class="progress-track">
+                  @if (store.clonePercent() !== null) {
+                    <div class="progress-fill" [style.width.%]="store.clonePercent()"></div>
+                  } @else if (cloning()) {
+                    <div class="progress-fill indeterminate"></div>
+                  }
+                </div>
+                <div class="clone-console">
+                  @for (line of store.cloneLogs(); track $index) {
+                    <div class="console-line">{{ line }}</div>
+                  }
+                </div>
+              </div>
+            }
           </div>
 
           <div class="modal-footer">
-            <button class="btn-secondary" [disabled]="cloning()" (click)="close()">Cancel</button>
+            <button class="btn-secondary" (click)="cancelOrClose()">{{ cloning() ? 'Abort Clone' : 'Cancel' }}</button>
             <button class="btn-primary" [disabled]="!repoUrl().trim() || cloning()" (click)="submit()">
               {{ cloning() ? 'Cloning...' : 'Clone Repository' }}
             </button>
@@ -153,6 +176,62 @@ import { RepoStore } from '../../core/state/repo.store';
       opacity: 0.45;
       cursor: not-allowed;
     }
+    .clone-progress-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px;
+      border-radius: 7px;
+      background: rgba(0, 0, 0, 0.25);
+      border: 1px solid var(--border-color);
+    }
+    .progress-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+    .progress-pct {
+      color: var(--accent-blue);
+      font-family: var(--font-mono);
+    }
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.16);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent-blue), var(--accent));
+      transition: width 0.2s ease;
+    }
+    .progress-fill.indeterminate {
+      width: 40%;
+      animation: clone-indeterminate 1.2s ease-in-out infinite;
+    }
+    @keyframes clone-indeterminate {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(260%); }
+    }
+    .clone-console {
+      max-height: 120px;
+      overflow-y: auto;
+      padding: 6px 8px;
+      border-radius: 5px;
+      background: #070b12;
+      color: #cbd5e1;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.45;
+      user-select: text;
+    }
+    .console-line {
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
   `]
 })
 export class CloneModalComponent {
@@ -199,18 +278,29 @@ export class CloneModalComponent {
     const url = this.repoUrl().trim();
     if (!url || this.cloning()) return;
     this.cloning.set(true);
+    let ok = false;
     try {
-      const ok = await this.store.cloneRepository(url, this.parentDir().trim(), this.folderName().trim());
-      if (ok) {
-        this.close();
-      }
+      ok = await this.store.cloneRepository(url, this.parentDir().trim(), this.folderName().trim());
     } finally {
       this.cloning.set(false);
     }
+    if (ok) {
+      this.close();
+    }
+  }
+
+  async cancelOrClose(): Promise<void> {
+    if (this.cloning()) {
+      await this.store.cancelClone();
+      return;
+    }
+    this.close();
   }
 
   close(): void {
     if (this.cloning()) return;
+    this.store.cloneLogs.set([]);
+    this.store.clonePercent.set(null);
     this.store.cloneModalOpen.set(false);
   }
 }

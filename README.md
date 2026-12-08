@@ -26,6 +26,16 @@ sudo xattr -cr /Applications/GitWorld.app
 
 ---
 
+## Screenshots
+
+### Visual Commit Graph
+![GitWorld Commit Graph](docs/screenshots/commit-graph.jpg)
+
+### 3-Pane Merge Conflict Resolver
+![GitWorld Merge Conflict Resolver](docs/screenshots/conflict-resolver.jpg)
+
+---
+
 ## Features
 
 - **Visual Commit Graph** — Interactive branch lanes, merge topology, ref badges (`HEAD`, local & remote branches, tags, stashes), and instant commit inspection.

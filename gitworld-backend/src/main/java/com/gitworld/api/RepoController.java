@@ -24,9 +24,10 @@ public class RepoController {
     public GraphResponseDto getGraph(
             @PathVariable String repoId,
             @RequestParam(defaultValue = "0") int skip,
-            @RequestParam(defaultValue = "500") int limit
+            @RequestParam(defaultValue = "500") int limit,
+            @RequestParam(defaultValue = "compact") String mode
     ) throws Exception {
-        return gitService.getGraph(repoId, skip, limit);
+        return gitService.getGraph(repoId, skip, limit, mode);
     }
 
     @GetMapping("/status")

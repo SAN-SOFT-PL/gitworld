@@ -58,11 +58,14 @@ export class RepoStore {
   readonly busyAction = signal<string | null>(null);
   readonly toast = signal<ToastNotice | null>(null);
   readonly terminalOpen = signal(false);
+  readonly graphMode = signal<'compact' | 'full'>(this.loadGraphMode());
   readonly terminalTabs = signal<TerminalTab[]>([]);
   readonly activeTerminalTabId = signal<string | null>(null);
   private terminalTabSeq = 0;
   readonly folderPickerOpen = signal(false);
   readonly cloneModalOpen = signal(false);
+  readonly cloneLogs = signal<string[]>([]);
+  readonly clonePercent = signal<number | null>(null);
   readonly settingsOpen = signal(false);
   readonly settings = signal<AppSettings>({
     defaultPullMode: 'ff-possible',
@@ -102,6 +105,22 @@ export class RepoStore {
       if (repoId === this.activeTabId()) {
         this.refreshActiveRepo(false);
       }
+    });
+
+    this.api.cloneProgress$.subscribe(({ line, percent }) => {
+      if (percent !== null) {
+        this.clonePercent.set(percent);
+      }
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const phase = trimmed.split(':')[0];
+      this.cloneLogs.update(logs => {
+        if (logs.length > 0 && phase && logs[logs.length - 1].startsWith(phase + ':')) {
+          return [...logs.slice(0, -1), trimmed];
+        }
+        const next = [...logs, trimmed];
+        return next.length > 50 ? next.slice(-50) : next;
+      });
     });
   }
 
@@ -173,6 +192,8 @@ export class RepoStore {
   }
 
   async cloneRepository(url: string, parentDir: string, folderName: string): Promise<boolean> {
+    this.cloneLogs.set([`Cloning ${url} ...`]);
+    this.clonePercent.set(null);
     this.busyAction.set('Cloning repository');
     try {
       const tab = await firstValueFrom(this.api.cloneRepo(url, parentDir, folderName));
@@ -186,6 +207,14 @@ export class RepoStore {
       return false;
     } finally {
       this.busyAction.set(null);
+    }
+  }
+
+  async cancelClone(): Promise<void> {
+    try {
+      await firstValueFrom(this.api.cancelClone());
+      this.showToast('info', 'Clone cancelled');
+    } catch {
     }
   }
 
@@ -217,7 +246,7 @@ export class RepoStore {
     if (!id) return;
 
     const [graphRes, statusRes, refsRes, undoRes] = await Promise.all([
-      firstValueFrom(this.api.getGraph(id, 0, resetGraph ? 500 : Math.max(500, this.commits().length))),
+      firstValueFrom(this.api.getGraph(id, 0, resetGraph ? 500 : Math.max(500, this.commits().length), this.graphMode())),
       firstValueFrom(this.api.getStatus(id)),
       firstValueFrom(this.api.getRefs(id)),
       firstValueFrom(this.api.getUndoState(id)).catch(() => ({ canUndo: false, canRedo: false, undoLabel: '', redoLabel: '' }))
@@ -249,9 +278,27 @@ export class RepoStore {
     const id = this.activeTabId();
     if (!id || !this.hasMoreCommits()) return;
     const current = this.commits();
-    const res = await firstValueFrom(this.api.getGraph(id, current.length, 500));
+    const res = await firstValueFrom(this.api.getGraph(id, current.length, 500, this.graphMode()));
     this.commits.set([...current, ...res.commits]);
     this.hasMoreCommits.set(res.hasMore);
+  }
+
+  async setGraphMode(mode: 'compact' | 'full'): Promise<void> {
+    if (this.graphMode() === mode) return;
+    this.graphMode.set(mode);
+    try {
+      localStorage.setItem('gitworld.graphMode', mode);
+    } catch {
+    }
+    await this.refreshActiveRepo(false);
+  }
+
+  private loadGraphMode(): 'compact' | 'full' {
+    try {
+      return localStorage.getItem('gitworld.graphMode') === 'full' ? 'full' : 'compact';
+    } catch {
+      return 'compact';
+    }
   }
 
   async scrollToHead(): Promise<void> {
