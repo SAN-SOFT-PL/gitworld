@@ -137,3 +137,93 @@ input:focus, textarea:focus {
   color: #9cdcfe;
 }
 
+/* Light theme overrides */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg-app: #f6f8fa;
+  --bg-bar: #eaeef2;
+  --bg-panel: #ffffff;
+  --bg-panel-alt: #f0f3f6;
+  --bg-hover: rgba(15, 23, 42, 0.06);
+  --bg-active: rgba(9, 105, 218, 0.12);
+  --border-color: rgba(15, 23, 42, 0.13);
+  --text-primary: #1f2328;
+  --text-secondary: #4b5563;
+  --text-muted: #6e7781;
+  --accent: #1a7f37;
+  --accent-blue: #0969da;
+  --accent-blue-mid: #218bff;
+  --accent-purple: #8250df;
+  --accent-orange: #9a6700;
+  --accent-red: #cf222e;
+}
+
+:root[data-theme='light'] input,
+:root[data-theme='light'] textarea {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.18);
+  color: var(--text-primary);
+}
+
+:root[data-theme='light'] input:focus,
+:root[data-theme='light'] textarea:focus {
+  background: #ffffff;
+  border-color: rgba(9, 105, 218, 0.6);
+  box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.12);
+}
+
+:root[data-theme='light'] ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.2);
+}
+
+:root[data-theme='light'] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.35);
+}
+
+/* Light theme syntax highlighting (VS Code Light+ inspired) */
+:root[data-theme='light'] .hljs-keyword,
+:root[data-theme='light'] .hljs-selector-tag,
+:root[data-theme='light'] .hljs-built_in,
+:root[data-theme='light'] .hljs-name {
+  color: #0000ff;
+}
+
+:root[data-theme='light'] .hljs-type,
+:root[data-theme='light'] .hljs-title.class_,
+:root[data-theme='light'] .hljs-class .hljs-title {
+  color: #267f99;
+}
+
+:root[data-theme='light'] .hljs-title.function_,
+:root[data-theme='light'] .hljs-function .hljs-title {
+  color: #795e26;
+}
+
+:root[data-theme='light'] .hljs-string,
+:root[data-theme='light'] .hljs-attr,
+:root[data-theme='light'] .hljs-symbol,
+:root[data-theme='light'] .hljs-bullet {
+  color: #a31515;
+}
+
+:root[data-theme='light'] .hljs-number,
+:root[data-theme='light'] .hljs-literal {
+  color: #098658;
+}
+
+:root[data-theme='light'] .hljs-comment,
+:root[data-theme='light'] .hljs-quote {
+  color: #008000;
+}
+
+:root[data-theme='light'] .hljs-meta,
+:root[data-theme='light'] .hljs-meta .hljs-keyword {
+  color: #af00db;
+}
+
+:root[data-theme='light'] .hljs-variable,
+:root[data-theme='light'] .hljs-template-variable,
+:root[data-theme='light'] .hljs-params {
+  color: #001080;
+}
+

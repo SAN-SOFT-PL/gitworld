@@ -34,7 +34,7 @@ public class RepoController {
         return gitService.getStatus(repoId);
     }
 
-    public record SaveFileRequest(String path, String content) {}
+    public record SaveFileRequest(String path, String content, Boolean deleteFile) {}
 
     @GetMapping("/file")
     public java.util.Map<String, String> readWorkingFile(@PathVariable String repoId, @RequestParam String path) throws Exception {
@@ -45,6 +45,24 @@ public class RepoController {
     public java.util.Map<String, Object> saveWorkingFile(@PathVariable String repoId, @RequestBody SaveFileRequest req) throws Exception {
         gitService.writeWorkingFile(repoId, req.path(), req.content());
         return java.util.Map.of("path", req.path(), "saved", true);
+    }
+
+    @GetMapping("/conflict")
+    public ConflictFileDto getConflict(@PathVariable String repoId, @RequestParam String path) throws Exception {
+        return gitService.getConflictFile(repoId, path);
+    }
+
+    @PostMapping("/conflict/resolve")
+    public GitCommandResult resolveConflict(@PathVariable String repoId, @RequestBody SaveFileRequest req) throws Exception {
+        if (Boolean.TRUE.equals(req.deleteFile())) {
+            return gitService.resolveConflictDelete(repoId, req.path());
+        }
+        return gitService.resolveConflict(repoId, req.path(), req.content());
+    }
+
+    @PostMapping("/merge/abort")
+    public GitCommandResult abortMerge(@PathVariable String repoId) {
+        return gitService.abortOperation(repoId);
     }
 
     @GetMapping("/diff")

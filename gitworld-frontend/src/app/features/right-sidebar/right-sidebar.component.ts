@@ -21,27 +21,38 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
           <!-- UNSTAGED FILES -->
           <div class="file-section">
             <div class="section-bar">
-              <span>Unstaged Files ({{ store.status()?.unstaged?.length || 0 }})</span>
+              <span>Unstaged Files ({{ store.sortedUnstaged().length }})</span>
               <div class="bar-actions">
-                <button (click)="stageAll()" [disabled]="!(store.status()?.unstaged?.length)">Stage All</button>
+                @if (store.conflictedFiles().length > 0 || store.status()?.inProgressOp) {
+                  <button class="abort-btn" type="button" (click)="store.abortMerge()">{{ abortLabel() }}</button>
+                }
+                <button (click)="stageAll()" [disabled]="!(store.sortedUnstaged().length)">Stage All</button>
               </div>
             </div>
             <div class="file-list">
-              @for (f of store.status()?.unstaged || []; track f.path) {
-                <div class="file-row" (click)="store.openWorkingDiff(f.path, false)">
-                  <span class="status-badge" [class]="f.changeType.toLowerCase()">{{ shortType(f.changeType) }}</span>
-                  <span class="file-path" [title]="f.path">{{ f.path }}</span>
-                  <div class="file-actions" (click)="$event.stopPropagation()">
-                    <button title="Stage file" (click)="stageFile(f.path)">
-                      <lucide-icon name="plus" [size]="12"></lucide-icon>
-                    </button>
-                    <button title="Discard changes" (click)="discardFile(f.path)">
-                      <lucide-icon name="rotate-ccw" [size]="12"></lucide-icon>
-                    </button>
+              @for (f of store.sortedUnstaged(); track f.path) {
+                @if (f.changeType === 'CONFLICT') {
+                  <div class="file-row conflict-row" (click)="store.openConflictResolver(f.path)">
+                    <span class="status-badge conflict">!</span>
+                    <span class="file-path" [title]="f.path">{{ f.path }}</span>
+                    <span class="resolve-hint">Resolve</span>
                   </div>
-                </div>
+                } @else {
+                  <div class="file-row" (click)="store.openWorkingDiff(f.path, false)">
+                    <span class="status-badge" [class]="f.changeType.toLowerCase()">{{ shortType(f.changeType) }}</span>
+                    <span class="file-path" [title]="f.path">{{ f.path }}</span>
+                    <div class="file-actions" (click)="$event.stopPropagation()">
+                      <button title="Stage file" (click)="stageFile(f.path)">
+                        <lucide-icon name="plus" [size]="12"></lucide-icon>
+                      </button>
+                      <button title="Discard changes" (click)="discardFile(f.path)">
+                        <lucide-icon name="rotate-ccw" [size]="12"></lucide-icon>
+                      </button>
+                    </div>
+                  </div>
+                }
               }
-              @if (!(store.status()?.unstaged?.length)) {
+              @if (!(store.sortedUnstaged().length)) {
                 <div class="empty-note">No unstaged changes</div>
               }
             </div>
@@ -194,6 +205,41 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       border-bottom: 1px solid var(--border-color);
       background: var(--bg-bar);
       flex-shrink: 0;
+    }
+    .conflict-banner {
+      border-bottom: 1px solid rgba(210, 153, 34, 0.35);
+      background: rgba(210, 153, 34, 0.08);
+    }
+    .conflict-banner-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--accent-orange);
+    }
+    .abort-btn {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: rgba(248, 81, 73, 0.18);
+      color: #ffdcd7;
+    }
+    .abort-btn:hover {
+      background: rgba(248, 81, 73, 0.32);
+    }
+    .conflict-row {
+      background: rgba(210, 153, 34, 0.04);
+    }
+    .status-badge.conflict {
+      background: rgba(210, 153, 34, 0.25);
+      color: var(--accent-orange);
+    }
+    .resolve-hint {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--accent-orange);
     }
     .panel-title {
       font-size: 12px;
@@ -472,7 +518,17 @@ export class RightSidebarComponent {
   canCommit(): boolean {
     const hasMsg = this.summary().trim().length > 0;
     const hasStaged = (this.store.status()?.staged?.length ?? 0) > 0;
-    return !!this.store.activeTabId() && hasMsg && (hasStaged || this.amend());
+    const readyToConcludeMerge = !!this.store.status()?.inProgressOp && this.store.conflictedFiles().length === 0;
+    return !!this.store.activeTabId() && hasMsg && (hasStaged || this.amend() || readyToConcludeMerge);
+  }
+
+  abortLabel(): string {
+    switch (this.store.status()?.inProgressOp) {
+      case 'REBASE': return 'Abort Rebase';
+      case 'CHERRY_PICK': return 'Abort Cherry-Pick';
+      case 'REVERT': return 'Abort Revert';
+      default: return 'Abort Merge';
+    }
   }
 
   stageFile(path: string): void {

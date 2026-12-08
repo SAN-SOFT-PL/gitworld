@@ -14,54 +14,89 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
   imports: [CommonModule, LucideAngularModule, AuthorAvatarComponent],
   template: `
     <div class="graph-container">
-      <div class="graph-header">
-        <div class="col-cell col-branch" [style.width.px]="branchColWidth()">
-          <span>Branch / Tag</span>
-          <span class="col-resizer" (mousedown)="startResize($event, 'branch')" title="Drag to resize"></span>
-        </div>
-        <div class="col-cell col-graph" [style.width.px]="effectiveGraphWidth()">
-          <span>Graph</span>
-          <span class="col-resizer" (mousedown)="startResize($event, 'graph')" title="Drag to resize"></span>
-        </div>
-        <div class="col-cell col-msg">
-          <span>Commit Message</span>
-          <span class="col-resizer" (mousedown)="startResize($event, 'author-left')" title="Drag to resize"></span>
-        </div>
-        <div class="col-cell col-author" [style.width.px]="authorColWidth()">
-          <span>Author</span>
-          <span class="col-resizer" (mousedown)="startResize($event, 'author-right')" title="Drag to resize"></span>
-        </div>
-        <div class="col-cell col-date" [style.width.px]="dateColWidth()">
-          <span>Date</span>
-          <span class="col-resizer" (mousedown)="startResize($event, 'date')" title="Drag to resize"></span>
-        </div>
-        <div class="col-cell col-sha" [style.width.px]="shaColWidth()">
-          <span>SHA</span>
-        </div>
+      <div class="graph-header" (contextmenu)="openHeaderMenu($event)">
+        @if (visibleCols().branch) {
+          <div class="col-cell col-branch" [style.width.px]="branchColWidth()">
+            <span>Branch / Tag</span>
+            <span class="col-resizer" (mousedown)="startResize($event, 'branch')" title="Drag to resize"></span>
+          </div>
+        }
+        @if (visibleCols().graph) {
+          <div class="col-cell col-graph" [style.width.px]="effectiveGraphWidth()">
+            <span>Graph</span>
+            <span class="col-resizer" (mousedown)="startResize($event, 'graph')" title="Drag to resize"></span>
+          </div>
+        }
+        @if (visibleCols().message) {
+          <div class="col-cell col-msg">
+            <span>Commit Message</span>
+            <span class="col-resizer" (mousedown)="startResize($event, 'author-left')" title="Drag to resize"></span>
+          </div>
+        }
+        @if (visibleCols().author) {
+          <div class="col-cell col-author" [style.width.px]="authorColWidth()">
+            <span>Author</span>
+            <span class="col-resizer" (mousedown)="startResize($event, 'author-right')" title="Drag to resize"></span>
+          </div>
+        }
+        @if (visibleCols().date) {
+          <div class="col-cell col-date" [style.width.px]="dateColWidth()">
+            <span>Date</span>
+            <span class="col-resizer" (mousedown)="startResize($event, 'date')" title="Drag to resize"></span>
+          </div>
+        }
+        @if (visibleCols().sha) {
+          <div class="col-cell col-sha" [style.width.px]="shaColWidth()">
+            <span>SHA</span>
+          </div>
+        }
       </div>
 
       <div class="graph-scroll">
         <!-- WIP ROW -->
-        @if (store.wipCount() > 0) {
+        @if (store.wipCount() > 0 || store.status()?.inProgressOp) {
           <div
             class="commit-row wip-row"
+            [class.conflict-wip]="store.conflictedFiles().length > 0 || !!store.status()?.inProgressOp"
             [class.selected]="store.selectedMode() === 'WIP'"
             (click)="store.selectWip()"
           >
-            <div class="refs-cell" [style.width.px]="branchColWidth()">
-              <span class="wip-badge">WIP</span>
-            </div>
-            <div class="lane-cell" [style.width.px]="effectiveGraphWidth()">
-              <svg [attr.width]="effectiveGraphWidth()" height="32">
-                <circle cx="16" cy="16" r="5" fill="none" stroke="#d29922" stroke-width="2" stroke-dasharray="2,2" />
-              </svg>
-            </div>
-            <div class="msg-cell">
-              <span class="wip-text">// Work in progress ({{ store.wipCount() }} changed file{{ store.wipCount() === 1 ? '' : 's' }})</span>
-            </div>
-            <div class="author-cell" [style.width.px]="authorColWidth()">Working Tree</div>
-            <div class="date-cell" [style.width.px]="dateColWidth()">Now</div>
-            <div class="sha-cell" [style.width.px]="shaColWidth()">-------</div>
+            @if (visibleCols().branch) {
+              <div class="refs-cell" [style.width.px]="branchColWidth()">
+                <span class="wip-badge">{{ store.conflictedFiles().length > 0 ? 'CONFLICT' : (store.status()?.inProgressOp || 'WIP') }}</span>
+              </div>
+            }
+            @if (visibleCols().graph) {
+              <div class="lane-cell" [style.width.px]="effectiveGraphWidth()">
+                <svg [attr.width]="effectiveGraphWidth()" height="32">
+                  <circle cx="16" cy="16" r="5" fill="none" stroke="#d29922" stroke-width="2" stroke-dasharray="2,2" />
+                </svg>
+              </div>
+            }
+            @if (visibleCols().message) {
+              <div class="msg-cell">
+                @if (store.conflictedFiles().length > 0) {
+                  <span class="wip-text conflict-text">
+                    ▲ {{ store.conflictedFiles().length }} file conflict{{ store.conflictedFiles().length === 1 ? '' : 's' }} found — click a file in Working Changes to resolve
+                  </span>
+                } @else if (store.status()?.inProgressOp) {
+                  <span class="wip-text conflict-text">
+                    ▲ {{ store.status()?.inProgressOp }} in progress — commit changes or Abort Merge in Working Changes
+                  </span>
+                } @else {
+                  <span class="wip-text">// Work in progress ({{ store.wipCount() }} changed file{{ store.wipCount() === 1 ? '' : 's' }})</span>
+                }
+              </div>
+            }
+            @if (visibleCols().author) {
+              <div class="author-cell" [style.width.px]="authorColWidth()">Working Tree</div>
+            }
+            @if (visibleCols().date) {
+              <div class="date-cell" [style.width.px]="dateColWidth()">Now</div>
+            }
+            @if (visibleCols().sha) {
+              <div class="sha-cell" [style.width.px]="shaColWidth()">-------</div>
+            }
           </div>
         }
 
@@ -76,12 +111,13 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
             (dblclick)="onCommitDblClick(c)"
             (contextmenu)="openContextMenu($event, c)"
           >
-            <div
-              class="refs-cell"
-              [style.width.px]="branchColWidth()"
-              (mouseenter)="onRefsHover($event, c)"
-              (mouseleave)="scheduleRefsHoverClose()"
-            >
+            @if (visibleCols().branch) {
+              <div
+                class="refs-cell"
+                [style.width.px]="branchColWidth()"
+                (mouseenter)="onRefsHover($event, c)"
+                (mouseleave)="scheduleRefsHoverClose()"
+              >
               @if (c.refs.length > 0) {
                 @let layout = fitRefsLayout(c);
                 <div class="refs-chips">
@@ -121,7 +157,9 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
                 <span class="ref-connector" [style.background]="c.color"></span>
               }
             </div>
+            }
 
+            @if (visibleCols().graph) {
             <div class="lane-cell" [style.width.px]="effectiveGraphWidth()">
               <svg [attr.width]="effectiveGraphWidth()" height="32">
                 @for (pl of c.passingLanes; track pl.lane) {
@@ -150,17 +188,31 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
                     stroke-width="2"
                   />
                 }
+                @if (c.sha === store.headSha()) {
+                  <circle
+                    class="head-pulse-ring"
+                    [attr.cx]="laneX(c.lane)"
+                    cy="16"
+                    r="8.5"
+                    fill="none"
+                    stroke="#fbbf24"
+                    stroke-width="1.6"
+                  />
+                }
                 <circle
+                  [class.head-dot]="c.sha === store.headSha()"
                   [attr.cx]="laneX(c.lane)"
                   cy="16"
-                  [attr.r]="c.sha === store.headSha() ? 6 : 4.5"
+                  [attr.r]="c.sha === store.headSha() ? 6.2 : 4.5"
                   [attr.fill]="c.color"
-                  [attr.stroke]="c.sha === store.headSha() ? '#ffffff' : '#161920'"
-                  stroke-width="1.5"
+                  [attr.stroke]="c.sha === store.headSha() ? '#fde047' : '#161920'"
+                  [attr.stroke-width]="c.sha === store.headSha() ? 2.2 : 1.5"
                 />
               </svg>
             </div>
+            }
 
+            @if (visibleCols().message) {
             <div class="msg-cell">
               <span class="commit-title" [title]="c.fullMessage">{{ c.message }}</span>
               <div class="row-actions" (click)="$event.stopPropagation()">
@@ -175,13 +227,20 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
                 </button>
               </div>
             </div>
+            }
 
-            <div class="author-cell" [style.width.px]="authorColWidth()" [title]="c.authorName + ' <' + c.authorEmail + '>'">
-              <app-author-avatar [name]="c.authorName" [email]="c.authorEmail" [size]="18" />
-              <span class="author-name">{{ c.authorName }}</span>
-            </div>
-            <div class="date-cell" [style.width.px]="dateColWidth()">{{ formatDate(c.timestamp) }}</div>
-            <div class="sha-cell" [style.width.px]="shaColWidth()">{{ c.shortSha }}</div>
+            @if (visibleCols().author) {
+              <div class="author-cell" [style.width.px]="authorColWidth()" [title]="c.authorName + ' <' + c.authorEmail + '>'">
+                <app-author-avatar [name]="c.authorName" [email]="c.authorEmail" [size]="18" />
+                <span class="author-name">{{ c.authorName }}</span>
+              </div>
+            }
+            @if (visibleCols().date) {
+              <div class="date-cell" [style.width.px]="dateColWidth()">{{ formatDate(c.timestamp) }}</div>
+            }
+            @if (visibleCols().sha) {
+              <div class="sha-cell" [style.width.px]="shaColWidth()">{{ c.shortSha }}</div>
+            }
           </div>
         }
 
@@ -377,6 +436,32 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
           }
         </div>
       }
+
+      @if (headerMenu(); as hm) {
+        <div
+          class="ctx-menu col-vis-menu"
+          [style.left.px]="hm.x"
+          [style.top.px]="hm.y"
+          (click)="$event.stopPropagation()"
+        >
+          <div class="ctx-chip-header">Visible Columns</div>
+          @for (col of columnDefs; track col.key) {
+            <label class="ctx-check-item" [class.disabled]="visibleCols()[col.key] && visibleColCount() <= 1">
+              <input
+                type="checkbox"
+                [checked]="visibleCols()[col.key]"
+                [disabled]="visibleCols()[col.key] && visibleColCount() <= 1"
+                (change)="toggleColumn(col.key)"
+              />
+              <span>{{ col.label }}</span>
+            </label>
+          }
+          @if (visibleColCount() < columnDefs.length) {
+            <div class="ctx-sep"></div>
+            <button type="button" class="ctx-item" (click)="resetColumns()">Show all columns</button>
+          }
+        </div>
+      }
     </div>
   `,
   styles: [`
@@ -473,8 +558,46 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     .commit-row.head-row.selected {
       background: rgba(63, 185, 80, 0.16);
     }
+    .head-pulse-ring {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: head-gold-pulse 2.2s ease-out infinite;
+    }
+    .head-dot {
+      animation: head-gold-glow 2.2s ease-in-out infinite;
+    }
+    @keyframes head-gold-pulse {
+      0% {
+        transform: scale(0.76);
+        opacity: 0.92;
+      }
+      75% {
+        transform: scale(1.48);
+        opacity: 0;
+      }
+      100% {
+        transform: scale(1.48);
+        opacity: 0;
+      }
+    }
+    @keyframes head-gold-glow {
+      0%, 100% {
+        filter: drop-shadow(0 0 3px rgba(250, 204, 21, 0.7));
+      }
+      50% {
+        filter: drop-shadow(0 0 7px rgba(253, 224, 71, 0.98)) drop-shadow(0 0 12px rgba(245, 158, 11, 0.65));
+      }
+    }
     .wip-row {
       background: rgba(210, 153, 34, 0.06);
+    }
+    .wip-row.conflict-wip {
+      background: rgba(210, 153, 34, 0.14);
+      box-shadow: inset 3px 0 0 var(--accent-orange);
+    }
+    .conflict-text {
+      font-style: normal;
+      font-weight: 600;
     }
     .refs-cell {
       flex-shrink: 0;
@@ -741,6 +864,30 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     .ctx-submenu-wrap:hover .ctx-submenu {
       display: block;
     }
+    .col-vis-menu {
+      min-width: 185px;
+    }
+    .ctx-check-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      font-size: 12px;
+      color: var(--text-primary);
+      cursor: pointer;
+      user-select: none;
+    }
+    .ctx-check-item:hover:not(.disabled) {
+      background: rgba(56, 189, 248, 0.14);
+    }
+    .ctx-check-item.disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .ctx-check-item input[type='checkbox'] {
+      accent-color: var(--accent-blue);
+      cursor: inherit;
+    }
   `]
 })
 export class CommitGraphComponent {
@@ -751,7 +898,23 @@ export class CommitGraphComponent {
   readonly contextMenu = signal<{ x: number; y: number; commit: CommitNode } | null>(null);
   readonly chipMenu = signal<{ x: number; y: number; commit: CommitNode; ref: RefBadge } | null>(null);
   readonly hoverRefs = signal<{ x: number; y: number; commit: CommitNode } | null>(null);
+  readonly headerMenu = signal<{ x: number; y: number } | null>(null);
   private hoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+  readonly columnDefs: Array<{ key: 'branch' | 'graph' | 'message' | 'author' | 'date' | 'sha'; label: string }> = [
+    { key: 'branch', label: 'Branch / Tag' },
+    { key: 'graph', label: 'Graph' },
+    { key: 'message', label: 'Commit Message' },
+    { key: 'author', label: 'Author' },
+    { key: 'date', label: 'Date' },
+    { key: 'sha', label: 'SHA' }
+  ];
+
+  readonly visibleCols = signal<Record<'branch' | 'graph' | 'message' | 'author' | 'date' | 'sha', boolean>>(
+    this.loadVisibleCols()
+  );
+
+  readonly visibleColCount = computed(() => Object.values(this.visibleCols()).filter(Boolean).length);
 
   readonly branchColWidth = signal(170);
   readonly graphColWidth = signal<number | null>(null);
@@ -772,6 +935,59 @@ export class CommitGraphComponent {
     this.contextMenu.set(null);
     this.chipMenu.set(null);
     this.hoverRefs.set(null);
+    this.headerMenu.set(null);
+  }
+
+  openHeaderMenu(event: MouseEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.contextMenu.set(null);
+    this.chipMenu.set(null);
+    this.hoverRefs.set(null);
+    const x = Math.min(event.clientX, window.innerWidth - 200);
+    const y = Math.min(event.clientY, window.innerHeight - 240);
+    this.headerMenu.set({ x, y });
+  }
+
+  toggleColumn(key: 'branch' | 'graph' | 'message' | 'author' | 'date' | 'sha'): void {
+    const cur = this.visibleCols();
+    if (cur[key] && this.visibleColCount() <= 1) return;
+    const next = { ...cur, [key]: !cur[key] };
+    this.visibleCols.set(next);
+    this.saveVisibleCols(next);
+  }
+
+  resetColumns(): void {
+    const next = { branch: true, graph: true, message: true, author: true, date: true, sha: true };
+    this.visibleCols.set(next);
+    this.saveVisibleCols(next);
+  }
+
+  private loadVisibleCols(): Record<'branch' | 'graph' | 'message' | 'author' | 'date' | 'sha', boolean> {
+    const defaults = { branch: true, graph: true, message: true, author: true, date: true, sha: true };
+    try {
+      const raw = localStorage.getItem('gitworld.graphCols');
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw);
+      const merged = {
+        branch: parsed.branch !== false,
+        graph: parsed.graph !== false,
+        message: parsed.message !== false,
+        author: parsed.author !== false,
+        date: parsed.date !== false,
+        sha: parsed.sha !== false
+      };
+      return Object.values(merged).some(Boolean) ? merged : defaults;
+    } catch {
+      return defaults;
+    }
+  }
+
+  private saveVisibleCols(cols: Record<'branch' | 'graph' | 'message' | 'author' | 'date' | 'sha', boolean>): void {
+    try {
+      localStorage.setItem('gitworld.graphCols', JSON.stringify(cols));
+    } catch {
+    }
   }
 
   orderedRefs(c: CommitNode): RefBadge[] {

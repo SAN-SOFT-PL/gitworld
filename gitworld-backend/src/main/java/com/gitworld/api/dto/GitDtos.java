@@ -43,7 +43,8 @@ public final class GitDtos {
             List<FileStatusDto> unstaged,
             List<FileStatusDto> staged,
             int ahead,
-            int behind
+            int behind,
+            String inProgressOp
     ) {}
 
     public record CommitDetailsDto(
@@ -103,4 +104,16 @@ public final class GitDtos {
     public record StashRequest(String message, boolean includeUntracked) {}
 
     public record DiffResponseDto(String path, String content) {}
+
+    public record ConflictFileDto(
+            String path,
+            String oursLabel,
+            String theirsLabel,
+            String baseContent,
+            String oursContent,
+            String theirsContent,
+            String workingContent,
+            boolean oursDeleted,
+            boolean theirsDeleted
+    ) {}
 }

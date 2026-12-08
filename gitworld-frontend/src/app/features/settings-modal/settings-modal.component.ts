@@ -145,6 +145,62 @@ import { RepoStore } from '../../core/state/repo.store';
               }
             </div>
 
+            <!-- AI AGENT TERMINAL COMMAND -->
+            <div class="field-group section-box">
+              <div class="section-top">
+                <label class="field-label">AI Agent Terminal Command</label>
+                <span class="field-hint">
+                  Command run when clicking <strong>AI</strong>. Placeholders: <code>&#123;dir&#125;</code> / <code>&#123;path&#125;</code> (repo folder), <code>&#123;branch&#125;</code>.
+                </span>
+              </div>
+              <input
+                type="text"
+                class="text-input"
+                [ngModel]="aiCommand()"
+                (ngModelChange)="aiCommand.set($event)"
+                placeholder="e.g. codex -C {dir}, claude, or agy {dir}"
+              />
+              <div class="preset-row">
+                <span class="preset-label">Presets:</span>
+                @for (preset of aiPresets; track preset) {
+                  <button type="button" class="preset-chip" (click)="aiCommand.set(preset)">
+                    {{ preset }}
+                  </button>
+                }
+              </div>
+            </div>
+
+            <!-- THEME -->
+            <div class="field-group">
+              <label class="field-label">Appearance / Theme</label>
+              <div class="theme-segmented">
+                <button
+                  type="button"
+                  class="theme-opt"
+                  [class.active]="theme() === 'dark'"
+                  (click)="selectTheme('dark')"
+                >
+                  Dark
+                </button>
+                <button
+                  type="button"
+                  class="theme-opt"
+                  [class.active]="theme() === 'light'"
+                  (click)="selectTheme('light')"
+                >
+                  Light
+                </button>
+                <button
+                  type="button"
+                  class="theme-opt"
+                  [class.active]="theme() === 'system'"
+                  (click)="selectTheme('system')"
+                >
+                  Auto (System)
+                </button>
+              </div>
+            </div>
+
             <!-- DEFAULT PULL -->
             <div class="field-group">
               <label class="field-label">Default Pull / Fetch Operation</label>
@@ -419,6 +475,68 @@ import { RepoStore } from '../../core/state/repo.store';
     .select-input:focus {
       border-color: rgba(120, 183, 234, 0.5);
     }
+    .text-input {
+      width: 100%;
+      padding: 8px 10px;
+      background: rgba(0, 0, 0, 0.32);
+      color: var(--text-primary);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      outline: none;
+    }
+    .text-input:focus {
+      border-color: rgba(120, 183, 234, 0.55);
+    }
+    .preset-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .preset-label {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .preset-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(167, 139, 250, 0.14);
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      color: #ddd6fe;
+    }
+    .preset-chip:hover {
+      background: rgba(167, 139, 250, 0.25);
+      border-color: rgba(167, 139, 250, 0.65);
+    }
+    .theme-segmented {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 4px;
+      background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+    }
+    .theme-opt {
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-align: center;
+    }
+    .theme-opt:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .theme-opt.active {
+      background: var(--accent-blue);
+      color: #09101c;
+    }
     .modal-footer {
       display: flex;
       justify-content: flex-end;
@@ -467,6 +585,9 @@ export class SettingsModalComponent implements OnDestroy {
   private readonly api = inject(GitApiService);
 
   readonly defaultPullMode = signal('ff-possible');
+  readonly theme = signal<'dark' | 'light' | 'system'>('dark');
+  readonly aiCommand = signal('');
+  readonly aiPresets = ['codex', 'codex -C {dir}', 'claude', 'agy', 'agy {dir}'];
   readonly newProfileLabel = signal('');
   readonly oauthPending = signal(false);
   readonly oauthError = signal<string | null>(null);
@@ -479,6 +600,8 @@ export class SettingsModalComponent implements OnDestroy {
     effect(() => {
       if (this.store.settingsOpen()) {
         this.defaultPullMode.set(this.store.settings().defaultPullMode || 'ff-possible');
+        this.theme.set(this.store.settings().theme || 'dark');
+        this.aiCommand.set(this.store.settings().aiCommand || '');
       } else {
         this.stopPolling(true);
       }
@@ -619,14 +742,22 @@ export class SettingsModalComponent implements OnDestroy {
     }
   }
 
+  selectTheme(mode: 'dark' | 'light' | 'system'): void {
+    this.theme.set(mode);
+    this.store.applyTheme(mode);
+  }
+
   saveGeneral(): void {
     this.store.saveSettings({
-      defaultPullMode: this.defaultPullMode()
+      defaultPullMode: this.defaultPullMode(),
+      theme: this.theme(),
+      aiCommand: this.aiCommand().trim()
     });
   }
 
   close(): void {
     this.stopPolling(true);
+    this.store.applyTheme(this.store.settings().theme || 'dark');
     this.store.settingsOpen.set(false);
   }
 

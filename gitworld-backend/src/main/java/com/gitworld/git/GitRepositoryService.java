@@ -99,8 +99,17 @@ public class GitRepositoryService {
             status.getUntracked().forEach(p -> unstaged.add(new FileStatusDto(p, null, "UNTRACKED", false)));
             status.getConflicting().forEach(p -> unstaged.add(new FileStatusDto(p, null, "CONFLICT", false)));
 
-            return new StatusResponseDto(branch, unstaged, staged, ahead, behind);
+            String inProgressOp = detectInProgressOp(repo.getDirectory().toPath());
+            return new StatusResponseDto(branch, unstaged, staged, ahead, behind, inProgressOp);
         }
+    }
+
+    private String detectInProgressOp(Path gitDir) {
+        if (Files.exists(gitDir.resolve("MERGE_HEAD"))) return "MERGE";
+        if (Files.exists(gitDir.resolve("rebase-merge")) || Files.exists(gitDir.resolve("rebase-apply"))) return "REBASE";
+        if (Files.exists(gitDir.resolve("CHERRY_PICK_HEAD"))) return "CHERRY_PICK";
+        if (Files.exists(gitDir.resolve("REVERT_HEAD"))) return "REVERT";
+        return null;
     }
 
     public DiffResponseDto getWorkingDiff(String repoId, String filePath, boolean staged) {
@@ -643,6 +652,98 @@ public class GitRepositoryService {
             Files.createDirectories(target.getParent());
         }
         Files.writeString(target, content == null ? "" : content, StandardCharsets.UTF_8);
+    }
+
+    public ConflictFileDto getConflictFile(String repoId, String relativePath) throws IOException {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        Path target = resolveSafeWorkingFile(repoId, relativePath);
+
+        String baseContent = readGitStage(repoDir, 1, relativePath);
+        boolean oursExists = hasGitStage(repoDir, 2, relativePath);
+        boolean theirsExists = hasGitStage(repoDir, 3, relativePath);
+        String oursContent = oursExists ? readGitStage(repoDir, 2, relativePath) : "";
+        String theirsContent = theirsExists ? readGitStage(repoDir, 3, relativePath) : "";
+        String workingContent = Files.exists(target) ? Files.readString(target, StandardCharsets.UTF_8) : "";
+
+        String headSha = currentHeadSha(repoDir);
+        String headRef = currentHeadRef(repoDir, headSha);
+        String shortHead = headSha.length() >= 7 ? headSha.substring(0, 7) : headSha;
+        String oursLabel = !headRef.equals(headSha)
+                ? "Commit " + shortHead + " on " + headRef
+                : "HEAD (" + shortHead + ")";
+
+        String theirsLabel = resolveTheirsLabel(repoDir);
+        return new ConflictFileDto(
+                relativePath,
+                oursLabel,
+                theirsLabel,
+                baseContent,
+                oursContent,
+                theirsContent,
+                workingContent,
+                !oursExists,
+                !theirsExists
+        );
+    }
+
+    public GitCommandResult resolveConflict(String repoId, String relativePath, String content) throws IOException {
+        writeWorkingFile(repoId, relativePath, content);
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return cli.run(repoDir, "add", "--", relativePath);
+    }
+
+    public GitCommandResult resolveConflictDelete(String repoId, String relativePath) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        return cli.run(repoDir, "rm", "-f", "--", relativePath);
+    }
+
+    public GitCommandResult abortOperation(String repoId) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        Path gitDir = repoDir.resolve(".git");
+        if (Files.exists(gitDir.resolve("MERGE_HEAD"))) {
+            return cli.run(repoDir, "merge", "--abort");
+        }
+        if (Files.exists(gitDir.resolve("rebase-merge")) || Files.exists(gitDir.resolve("rebase-apply"))) {
+            return cli.run(repoDir, "rebase", "--abort");
+        }
+        if (Files.exists(gitDir.resolve("CHERRY_PICK_HEAD"))) {
+            return cli.run(repoDir, "cherry-pick", "--abort");
+        }
+        if (Files.exists(gitDir.resolve("REVERT_HEAD"))) {
+            return cli.run(repoDir, "revert", "--abort");
+        }
+        return new GitCommandResult(false, "", "No merge, rebase, cherry-pick, or revert in progress", 1);
+    }
+
+    private boolean hasGitStage(Path repoDir, int stage, String relativePath) {
+        GitCommandResult res = cli.run(repoDir, "cat-file", "-e", ":" + stage + ":" + relativePath);
+        return res.success();
+    }
+
+    private String readGitStage(Path repoDir, int stage, String relativePath) {
+        GitCommandResult res = cli.run(repoDir, "show", ":" + stage + ":" + relativePath);
+        return res.success() ? res.stdout() : "";
+    }
+
+    private String resolveTheirsLabel(Path repoDir) {
+        Path gitDir = repoDir.resolve(".git");
+        for (String refName : List.of("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD")) {
+            Path refFile = gitDir.resolve(refName);
+            if (Files.exists(refFile)) {
+                try {
+                    String sha = Files.readString(refFile, StandardCharsets.UTF_8).trim();
+                    String shortSha = sha.length() >= 7 ? sha.substring(0, 7) : sha;
+                    GitCommandResult nameRes = cli.run(repoDir, "name-rev", "--name-only", sha);
+                    String branch = nameRes.success() ? nameRes.stdout().trim().replaceFirst("^remotes/origin/", "") : "";
+                    if (!branch.isBlank() && !branch.equals("undefined")) {
+                        return "Commit " + shortSha + " on " + branch;
+                    }
+                    return refName + " (" + shortSha + ")";
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        return "Incoming changes";
     }
 
     private Path resolveSafeWorkingFile(String repoId, String relativePath) {

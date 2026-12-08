@@ -79,6 +79,15 @@ function findJavaBin() {
       return candidate;
     }
   }
+  if (process.platform === 'darwin') {
+    const macFallbacks = [
+      '/opt/homebrew/opt/openjdk@21/bin/java',
+      '/usr/local/opt/openjdk@21/bin/java'
+    ];
+    for (const p of macFallbacks) {
+      if (fs.existsSync(p)) return p;
+    }
+  }
   return javaExe;
 }
 
@@ -93,6 +102,7 @@ async function startBackend() {
   backendPort = await getFreePort();
   const javaBin = findJavaBin();
 
+  let startupError = '';
   backendProcess = spawn(javaBin, [
     '-jar', jarPath,
     `--server.port=${backendPort}`,
@@ -102,10 +112,22 @@ async function startBackend() {
     stdio: ['ignore', 'pipe', 'pipe']
   });
 
+  backendProcess.on('error', (err) => {
+    startupError = `Failed to start Java (${javaBin}): ${err.message}`;
+    console.error('[backend-spawn-err]', startupError);
+  });
   backendProcess.stdout.on('data', (d) => process.stdout.write(`[backend] ${d}`));
-  backendProcess.stderr.on('data', (d) => process.stderr.write(`[backend-err] ${d}`));
+  backendProcess.stderr.on('data', (d) => {
+    const txt = d.toString();
+    startupError += txt;
+    process.stderr.write(`[backend-err] ${d}`);
+  });
 
-  await waitForBackend(backendPort);
+  try {
+    await waitForBackend(backendPort);
+  } catch (err) {
+    throw new Error(startupError ? `${err.message}\n\n${startupError.slice(-800)}` : err.message);
+  }
 }
 
 function createWindow() {

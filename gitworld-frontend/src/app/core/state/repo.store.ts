@@ -1,15 +1,17 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { Injectable, computed, effect, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { GitApiService } from '../services/git-api.service';
 import {
   AppSettings,
   CommitDetails,
   CommitNode,
+  ConflictFile,
   GitCommandResult,
   RecentRepo,
   RefsResponse,
   RepoTab,
-  StatusResponse
+  StatusResponse,
+  TerminalTab
 } from '../models/git.models';
 
 export interface ToastNotice {
@@ -37,6 +39,15 @@ export class RepoStore {
   readonly commitDetails = signal<CommitDetails | null>(null);
 
   readonly activeDiff = signal<{ path: string; content: string; editable?: boolean; staged?: boolean } | null>(null);
+  readonly activeConflict = signal<ConflictFile | null>(null);
+  readonly conflictedFiles = computed(() => (this.status()?.unstaged ?? []).filter(f => f.changeType === 'CONFLICT'));
+  readonly sortedUnstaged = computed(() => {
+    const all = this.status()?.unstaged ?? [];
+    return [
+      ...all.filter(f => f.changeType === 'CONFLICT'),
+      ...all.filter(f => f.changeType !== 'CONFLICT')
+    ];
+  });
   readonly pushForcePrompt = signal<{ branch: string } | null>(null);
   readonly undoState = signal<{ canUndo: boolean; canRedo: boolean; undoLabel: string; redoLabel: string }>({
     canUndo: false,
@@ -47,6 +58,9 @@ export class RepoStore {
   readonly busyAction = signal<string | null>(null);
   readonly toast = signal<ToastNotice | null>(null);
   readonly terminalOpen = signal(false);
+  readonly terminalTabs = signal<TerminalTab[]>([]);
+  readonly activeTerminalTabId = signal<string | null>(null);
+  private terminalTabSeq = 0;
   readonly folderPickerOpen = signal(false);
   readonly cloneModalOpen = signal(false);
   readonly settingsOpen = signal(false);
@@ -57,7 +71,9 @@ export class RepoStore {
     sshKeyPath: '',
     githubClientId: '',
     githubUser: '',
-    githubConnected: false
+    githubConnected: false,
+    aiCommand: '',
+    theme: 'dark'
   });
   readonly activeProfile = computed(() => {
     const s = this.settings();
@@ -67,13 +83,34 @@ export class RepoStore {
   readonly remoteConflict = signal<{ remoteBranch: string; localName: string } | null>(null);
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private themeMediaQuery = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-color-scheme: light)')
+    : null;
 
   constructor(private api: GitApiService) {
+    effect(() => {
+      this.applyTheme(this.settings().theme || 'dark');
+    });
+
+    this.themeMediaQuery?.addEventListener('change', () => {
+      if ((this.settings().theme || 'dark') === 'system') {
+        this.applyTheme('system');
+      }
+    });
+
     this.api.repoRefresh$.subscribe((repoId) => {
       if (repoId === this.activeTabId()) {
         this.refreshActiveRepo(false);
       }
     });
+  }
+
+  applyTheme(mode: 'dark' | 'light' | 'system' = 'dark'): void {
+    if (typeof document === 'undefined') return;
+    const resolved = mode === 'system'
+      ? (this.themeMediaQuery?.matches ? 'light' : 'dark')
+      : mode;
+    document.documentElement.setAttribute('data-theme', resolved);
   }
 
   async bootstrap(): Promise<void> {
@@ -268,6 +305,7 @@ export class RepoStore {
   async openWorkingDiff(path: string, staged: boolean): Promise<void> {
     const id = this.activeTabId();
     if (!id) return;
+    this.activeConflict.set(null);
     const diff = await firstValueFrom(this.api.getWorkingDiff(id, path, staged));
     this.activeDiff.set({ ...diff, editable: true, staged });
   }
@@ -275,12 +313,58 @@ export class RepoStore {
   async openCommitFileDiff(sha: string, path: string): Promise<void> {
     const id = this.activeTabId();
     if (!id) return;
+    this.activeConflict.set(null);
     const diff = await firstValueFrom(this.api.getCommitFileDiff(id, sha, path));
     this.activeDiff.set({ ...diff, editable: false });
   }
 
   closeDiff(): void {
     this.activeDiff.set(null);
+  }
+
+  async openConflictResolver(path: string): Promise<void> {
+    const id = this.activeTabId();
+    if (!id) return;
+    this.activeDiff.set(null);
+    const conflict = await firstValueFrom(this.api.getConflict(id, path));
+    this.activeConflict.set(conflict);
+  }
+
+  closeConflictResolver(): void {
+    this.activeConflict.set(null);
+  }
+
+  async resolveConflictFile(path: string, content: string, deleteFile = false): Promise<void> {
+    const label = deleteFile ? `Delete ${path}` : `Resolve ${path}`;
+    const res = await this.runGitAction(label, id => firstValueFrom(this.api.resolveConflict(id, path, content, deleteFile)));
+    if (res?.success) {
+      const remaining = this.conflictedFiles();
+      if (remaining.length > 0) {
+        await this.openConflictResolver(remaining[0].path);
+      } else {
+        this.activeConflict.set(null);
+      }
+    }
+  }
+
+  async savePartialConflictFile(path: string, content: string): Promise<boolean> {
+    const id = this.activeTabId();
+    if (!id) return false;
+    try {
+      await firstValueFrom(this.api.saveWorkingFile(id, path, content));
+      this.showToast('success', `Saved partial resolution for ${path}`);
+      return true;
+    } catch {
+      this.showToast('error', `Failed to save ${path}`);
+      return false;
+    }
+  }
+
+  async abortMerge(): Promise<void> {
+    const res = await this.runGitAction('Abort merge', id => firstValueFrom(this.api.abortMerge(id)));
+    if (res?.success) {
+      this.activeConflict.set(null);
+    }
   }
 
   async undo(): Promise<void> {
@@ -362,7 +446,69 @@ export class RepoStore {
   }
 
   toggleTerminal(): void {
-    this.terminalOpen.update(v => !v);
+    if (this.terminalOpen()) {
+      this.terminalOpen.set(false);
+      return;
+    }
+    const repoId = this.activeTabId();
+    if (!repoId) return;
+    const normalTabs = this.terminalTabs().filter(t => t.repoId === repoId && !t.isAi);
+    if (normalTabs.length === 0) {
+      this.addTerminalTab(false);
+    } else {
+      const currentActive = this.activeTerminalTabId();
+      if (!currentActive || !normalTabs.some(t => t.id === currentActive)) {
+        this.activeTerminalTabId.set(normalTabs[normalTabs.length - 1].id);
+      }
+      this.terminalOpen.set(true);
+    }
+  }
+
+  addTerminalTab(isAi = false, initialCommand?: string): void {
+    const repoId = this.activeTabId();
+    if (!repoId) return;
+    const repoTabs = this.terminalTabs().filter(t => t.repoId === repoId);
+    const sameKindCount = repoTabs.filter(t => t.isAi === isAi).length;
+    const id = `term-${++this.terminalTabSeq}`;
+    const title = isAi
+      ? (sameKindCount === 0 ? 'AI' : `AI ${sameKindCount + 1}`)
+      : `Terminal ${sameKindCount + 1}`;
+    this.terminalTabs.update(list => [...list, { id, repoId, title, isAi, initialCommand }]);
+    this.activeTerminalTabId.set(id);
+    this.terminalOpen.set(true);
+  }
+
+  selectTerminalTab(tabId: string): void {
+    this.activeTerminalTabId.set(tabId);
+  }
+
+  closeTerminalTab(tabId: string): void {
+    const remainingAll = this.terminalTabs().filter(t => t.id !== tabId);
+    this.terminalTabs.set(remainingAll);
+    const repoId = this.activeTabId();
+    const repoTabs = repoId ? remainingAll.filter(t => t.repoId === repoId) : [];
+    if (this.activeTerminalTabId() === tabId) {
+      this.activeTerminalTabId.set(repoTabs.length > 0 ? repoTabs[repoTabs.length - 1].id : null);
+    }
+    if (repoTabs.length === 0) {
+      this.terminalOpen.set(false);
+    }
+  }
+
+  openAiTerminal(): void {
+    const tab = this.activeTab();
+    if (!tab) return;
+    const rawCmd = (this.settings().aiCommand || '').trim();
+    if (!rawCmd) {
+      this.showToast('info', 'Configure your AI agent command in Settings first (e.g. codex -C {dir}, claude, agy)');
+      this.settingsOpen.set(true);
+      return;
+    }
+    const quotedDir = /\s/.test(tab.path) ? `"${tab.path}"` : tab.path;
+    const resolved = rawCmd
+      .replace(/\{dir\}|\{path\}|\{repo\}/gi, quotedDir)
+      .replace(/\{branch\}/gi, tab.currentBranch || '');
+    this.addTerminalTab(true, resolved);
   }
 
   private formatToastOutput(raw: string | undefined | null, fallback: string): string {

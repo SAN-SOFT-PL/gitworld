@@ -9,7 +9,11 @@
       </aside>
 
       <main class="center-pane">
-        @if (store.activeDiff()) {
+        @if (store.activeConflict()) {
+          <div class="diff-slot-full">
+            <app-conflict-resolver />
+          </div>
+        } @else if (store.activeDiff()) {
           <div class="diff-slot-full">
             <app-diff-viewer />
           </div>
@@ -19,8 +23,8 @@
           </div>
         }
 
-        @if (store.terminalOpen()) {
-          <app-terminal-drawer />
+        @if (store.terminalTabs().length > 0) {
+          <app-terminal-drawer [style.display]="store.terminalOpen() ? 'block' : 'none'" />
         }
       </main>
 

@@ -74,6 +74,7 @@ export interface StatusResponse {
   staged: FileStatus[];
   ahead: number;
   behind: number;
+  inProgressOp?: 'MERGE' | 'REBASE' | 'CHERRY_PICK' | 'REVERT' | null;
 }
 
 export interface CommitDetails {
@@ -138,6 +139,18 @@ export interface DiffResponse {
   content: string;
 }
 
+export interface ConflictFile {
+  path: string;
+  oursLabel: string;
+  theirsLabel: string;
+  baseContent: string;
+  oursContent: string;
+  theirsContent: string;
+  workingContent: string;
+  oursDeleted?: boolean;
+  theirsDeleted?: boolean;
+}
+
 export interface GitProfile {
   id: string;
   label: string;
@@ -154,4 +167,14 @@ export interface AppSettings {
   githubClientId: string;
   githubUser: string;
   githubConnected: boolean;
+  aiCommand?: string;
+  theme?: 'dark' | 'light' | 'system';
+}
+
+export interface TerminalTab {
+  id: string;
+  repoId: string;
+  title: string;
+  isAi: boolean;
+  initialCommand?: string;
 }
