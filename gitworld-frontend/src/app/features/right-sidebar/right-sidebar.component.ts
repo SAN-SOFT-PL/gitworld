@@ -698,8 +698,8 @@ export class RightSidebarComponent {
   readonly store = inject(RepoStore);
   private readonly api = inject(GitApiService);
 
-  readonly summary = signal('');
-  readonly description = signal('');
+  readonly summary = this.store.commitSummary;
+  readonly description = this.store.commitDescription;
   readonly amend = signal(false);
   readonly fileSortMode = signal<'default' | 'name-asc' | 'name-desc'>(this.loadSortMode());
   readonly fileMenu = signal<{ x: number; y: number; file: any; section: 'unstaged' | 'staged' | 'commit' } | null>(null);

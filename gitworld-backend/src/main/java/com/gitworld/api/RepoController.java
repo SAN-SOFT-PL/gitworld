@@ -244,7 +244,7 @@ public class RepoController {
 
     @PostMapping("/commits/cherry-pick")
     public GitCommandResult cherryPick(@PathVariable String repoId, @RequestBody CommitActionRequest req) {
-        return gitService.cherryPick(repoId, req.sha());
+        return gitService.cherryPick(repoId, req.sha(), req.noCommit());
     }
 
     @PostMapping("/commits/revert")

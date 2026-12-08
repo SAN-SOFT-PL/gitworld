@@ -431,9 +431,18 @@ public class GitRepositoryService {
         return runUndoable(repoId, "Rebase onto " + branchName, UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "rebase", branchName));
     }
 
-    public GitCommandResult cherryPick(String repoId, String sha) {
+    public GitCommandResult cherryPick(String repoId, String sha, boolean noCommit) {
         Path repoDir = workspaceService.requireRepoPath(repoId);
-        return runUndoable(repoId, "Cherry-pick", UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "cherry-pick", sha));
+        if (!noCommit) {
+            return runUndoable(repoId, "Cherry-pick", UndoKind.RESET_BRANCH, () -> cli.run(repoDir, "cherry-pick", sha));
+        }
+        GitCommandResult res = cli.run(repoDir, "cherry-pick", "--no-commit", sha);
+        if (!res.success()) {
+            return res;
+        }
+        // Unstage cherry-picked changes so they land in WIP unstaged and clear CHERRY_PICK_HEAD.
+        GitCommandResult resetRes = cli.run(repoDir, "reset");
+        return resetRes.success() ? res : resetRes;
     }
 
     public GitCommandResult revertCommit(String repoId, String sha) {

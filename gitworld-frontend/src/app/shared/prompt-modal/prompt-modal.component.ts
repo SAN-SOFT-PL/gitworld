@@ -8,6 +8,9 @@ import { PromptDialogService } from '../../core/services/prompt-dialog.service';
   selector: 'app-prompt-modal',
   standalone: true,
   imports: [CommonModule, FormsModule, LucideAngularModule],
+  host: {
+    '(document:keydown.escape)': 'onEscape()'
+  },
   template: `
     @if (dialog.current(); as req) {
       <div class="prompt-backdrop" (click)="dialog.cancel()">
@@ -33,6 +36,39 @@ import { PromptDialogService } from '../../core/services/prompt-dialog.service';
           <div class="prompt-footer">
             <button class="btn-cancel" (click)="dialog.cancel()">Cancel</button>
             <button class="btn-ok" (click)="confirm()">{{ req.confirmText || 'Confirm' }}</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    @if (dialog.currentChoice(); as choiceReq) {
+      <div class="prompt-backdrop" (click)="dialog.cancelChoice()">
+        <div class="prompt-card" (click)="$event.stopPropagation()">
+          <div class="prompt-header">
+            <span>{{ choiceReq.title }}</span>
+            <button class="close-x" (click)="dialog.cancelChoice()">
+              <lucide-icon name="x" [size]="15"></lucide-icon>
+            </button>
+          </div>
+          <div class="prompt-body">
+            <p class="choice-message">{{ choiceReq.message }}</p>
+            @if (choiceReq.warning) {
+              <div class="choice-warning">
+                <lucide-icon name="archive" [size]="15"></lucide-icon>
+                <span>{{ choiceReq.warning }}</span>
+              </div>
+            }
+          </div>
+          <div class="prompt-footer">
+            <button class="btn-cancel" (click)="dialog.cancelChoice()">Cancel</button>
+            @for (ch of choiceReq.choices; track ch.value) {
+              <button
+                [class]="ch.variant === 'primary' ? 'btn-ok' : 'btn-secondary'"
+                (click)="dialog.choose(ch.value)"
+              >
+                {{ ch.label }}
+              </button>
+            }
           </div>
         </div>
       </div>
@@ -101,6 +137,40 @@ import { PromptDialogService } from '../../core/services/prompt-dialog.service';
       background: rgba(255, 255, 255, 0.08);
       font-size: 12px;
     }
+    .btn-secondary {
+      padding: 6px 12px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.14);
+      color: var(--text-primary);
+      font-weight: 600;
+      font-size: 12px;
+    }
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.2);
+    }
+    .choice-message {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-primary);
+    }
+    .choice-warning {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      background: rgba(245, 158, 11, 0.12);
+      color: #fbbf24;
+      font-size: 12px;
+      line-height: 1.4;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .choice-warning lucide-icon {
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
     .btn-ok {
       padding: 6px 14px;
       border-radius: 5px;
@@ -133,5 +203,13 @@ export class PromptModalComponent {
 
   confirm(): void {
     this.dialog.submit(this.value());
+  }
+
+  onEscape(): void {
+    if (this.dialog.currentChoice()) {
+      this.dialog.cancelChoice();
+    } else if (this.dialog.current()) {
+      this.dialog.cancel();
+    }
   }
 }
