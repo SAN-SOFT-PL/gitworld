@@ -470,8 +470,8 @@ export class GitApiService {
     return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/branches/rebase`), { branchName }, { headers: this.headers() });
   }
 
-  cherryPick(repoId: string, sha: string): Observable<GitCommandResult> {
-    return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/commits/cherry-pick`), { sha }, { headers: this.headers() });
+  cherryPick(repoId: string, sha: string, noCommit = false): Observable<GitCommandResult> {
+    return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/commits/cherry-pick`), { sha, noCommit }, { headers: this.headers() });
   }
 
   revertCommit(repoId: string, sha: string): Observable<GitCommandResult> {

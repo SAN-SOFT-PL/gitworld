@@ -99,7 +99,7 @@ public final class GitDtos {
 
     public record CheckoutRemoteRequest(String branchName, String newLocalName, boolean resetLocal) {}
 
-    public record CommitActionRequest(String sha, String mode) {}
+    public record CommitActionRequest(String sha, String mode, boolean noCommit) {}
 
     public record StashRequest(String message, boolean includeUntracked) {}
 

@@ -93,6 +93,8 @@ export class RepoStore {
   readonly searchFocusSeq = signal(0);
   readonly cloneLogs = signal<string[]>([]);
   readonly clonePercent = signal<number | null>(null);
+  readonly commitSummary = signal('');
+  readonly commitDescription = signal('');
   readonly settingsOpen = signal(false);
   readonly settings = signal<AppSettings>({
     defaultPullMode: 'ff-possible',
@@ -660,6 +662,12 @@ export class RepoStore {
     this.selectedCommitSha.set(null);
     this.commitDetails.set(null);
     this.activeDiff.set(null);
+  }
+
+  setDraftCommitMessage(fullMessage: string): void {
+    const lines = (fullMessage || '').split('\n');
+    this.commitSummary.set(lines[0] || '');
+    this.commitDescription.set(lines.slice(1).join('\n').trim());
   }
 
   async selectCommit(sha: string): Promise<void> {

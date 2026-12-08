@@ -1499,11 +1499,41 @@ export class CommitGraphComponent {
     this.branchAtCommit(c);
   }
 
-  ctxCherryPick(c: CommitNode): void {
+  async ctxCherryPick(c: CommitNode): Promise<void> {
     this.closeContextMenu();
-    this.store.runGitAction(`Cherry-pick ${c.shortSha}`, id =>
-      firstValueFrom(this.api.cherryPick(id, c.sha))
-    );
+    const status = this.store.status();
+    const changeCount = (status?.unstaged?.length ?? 0) + (status?.staged?.length ?? 0);
+    const hasWipChanges = changeCount > 0;
+
+    const choice = await this.prompt.askChoice<'commit' | 'wip'>({
+      title: `Cherry-pick ${c.shortSha}`,
+      message: `Commit changes from "${c.message}" immediately, or leave them unstaged in WIP?`,
+      warning: hasWipChanges
+        ? `You have ${changeCount} uncommitted ${changeCount === 1 ? 'change' : 'changes'} in WIP. They will be stashed before cherry-picking.`
+        : undefined,
+      choices: [
+        { value: 'wip', label: 'No, keep in WIP', variant: 'secondary' },
+        { value: 'commit', label: 'Yes, commit now', variant: 'primary' }
+      ]
+    });
+    if (!choice) return;
+
+    const noCommit = choice === 'wip';
+    const res = await this.store.runGitAction(`Cherry-pick ${c.shortSha}`, async id => {
+      if (hasWipChanges) {
+        const stashRes = await firstValueFrom(
+          this.api.stash(id, `Auto-stash before cherry-pick ${c.shortSha}`, true)
+        );
+        if (!stashRes.success) {
+          return stashRes;
+        }
+      }
+      return firstValueFrom(this.api.cherryPick(id, c.sha, noCommit));
+    });
+    if (noCommit && (res?.success || this.store.conflictedFiles().length > 0)) {
+      this.store.setDraftCommitMessage(c.fullMessage || c.message);
+      this.store.selectWip();
+    }
   }
 
   ctxRevert(c: CommitNode): void {
