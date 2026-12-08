@@ -14,6 +14,8 @@
 
 </div>
 
+> ⚡ **Note:** This is a heavily vibecoded app and is provided **"as is"**, with **no warranty** of any kind.
+
 ---
 
 ## Features
