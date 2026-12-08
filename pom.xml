@@ -6,7 +6,7 @@
 
     <groupId>com.gitworld</groupId>
     <artifactId>gitworld-parent</artifactId>
-    <version>1.0.4</version>
+    <version>1.0.5</version>
     <packaging>pom</packaging>
     <name>GitWorld Parent</name>
     <description>Modern Desktop Git Client (Java Spring Boot + Angular + Electron)</description>
