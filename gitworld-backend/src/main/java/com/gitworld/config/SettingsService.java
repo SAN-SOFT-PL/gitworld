@@ -33,7 +33,8 @@ public class SettingsService {
             String githubClientId,
             String githubUser,
             boolean githubConnected,
-            String aiCommand
+            String aiCommand,
+            String theme
     ) {}
 
     public record StoredProfile(
@@ -50,6 +51,7 @@ public class SettingsService {
             List<StoredProfile> profiles,
             String githubClientId,
             String aiCommand,
+            String theme,
             // Legacy single-profile fields for automatic migration
             String sshKeyPath,
             String githubUser,
@@ -59,7 +61,7 @@ public class SettingsService {
     private final ObjectMapper objectMapper;
     private final Path settingsFile;
     private volatile StoredSettings current = new StoredSettings(
-            "ff-possible", null, new ArrayList<>(), "", "", "", "", ""
+            "ff-possible", null, new ArrayList<>(), "", "", "dark", "", "", ""
     );
 
     public SettingsService(ObjectMapper objectMapper) {
@@ -114,6 +116,7 @@ public class SettingsService {
                     profiles,
                     safeTrim(loaded.githubClientId()),
                     safeTrim(loaded.aiCommand()),
+                    isBlank(loaded.theme()) ? "dark" : loaded.theme().trim(),
                     "",
                     "",
                     ""
@@ -133,7 +136,7 @@ public class SettingsService {
                 : "Default (" + Paths.get(detectedKey).getFileName() + ")";
         String id = "default";
         List<StoredProfile> list = List.of(new StoredProfile(id, label, "", "", detectedKey));
-        current = new StoredSettings(current.defaultPullMode(), id, list, current.githubClientId(), safeTrim(current.aiCommand()), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), id, list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
         persist();
     }
 
@@ -189,12 +192,14 @@ public class SettingsService {
         String pullMode = isBlank(incoming.defaultPullMode()) ? "ff-possible" : incoming.defaultPullMode().trim();
         String clientId = incoming.githubClientId() != null ? incoming.githubClientId().trim() : current.githubClientId();
         String aiCommand = incoming.aiCommand() != null ? incoming.aiCommand().trim() : safeTrim(current.aiCommand());
+        String theme = !isBlank(incoming.theme()) ? incoming.theme().trim() : safeTheme(current.theme());
         current = new StoredSettings(
                 pullMode,
                 current.activeProfileId(),
                 new ArrayList<>(current.profiles()),
                 clientId,
                 aiCommand,
+                theme,
                 "", "", ""
         );
         persist();
@@ -240,7 +245,7 @@ public class SettingsService {
         }
 
         String nextClientId = isBlank(clientId) ? current.githubClientId() : clientId.trim();
-        current = new StoredSettings(current.defaultPullMode(), resolvedId, list, nextClientId, safeTrim(current.aiCommand()), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), resolvedId, list, nextClientId, safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
         persist();
         return toPublicDto(current);
     }
@@ -260,14 +265,14 @@ public class SettingsService {
                 break;
             }
         }
-        current = new StoredSettings(current.defaultPullMode(), current.activeProfileId(), list, current.githubClientId(), safeTrim(current.aiCommand()), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), current.activeProfileId(), list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
         persist();
         return toPublicDto(current);
     }
 
     public synchronized AppSettingsDto activateProfile(String profileId) {
         if (current.profiles().stream().anyMatch(p -> p.id().equals(profileId))) {
-            current = new StoredSettings(current.defaultPullMode(), profileId, new ArrayList<>(current.profiles()), current.githubClientId(), safeTrim(current.aiCommand()), "", "", "");
+            current = new StoredSettings(current.defaultPullMode(), profileId, new ArrayList<>(current.profiles()), current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
             persist();
         }
         return toPublicDto(current);
@@ -280,7 +285,7 @@ public class SettingsService {
         if (profileId.equals(nextActive)) {
             nextActive = list.isEmpty() ? null : list.get(0).id();
         }
-        current = new StoredSettings(current.defaultPullMode(), nextActive, list, current.githubClientId(), safeTrim(current.aiCommand()), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), nextActive, list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
         persist();
         return toPublicDto(current);
     }
@@ -310,8 +315,15 @@ public class SettingsService {
                 s.githubClientId(),
                 active.map(StoredProfile::githubUser).orElse(""),
                 active.map(p -> !isBlank(p.githubToken())).orElse(false),
-                safeTrim(s.aiCommand())
+                safeTrim(s.aiCommand()),
+                safeTheme(s.theme())
         );
+    }
+
+    private String safeTheme(String t) {
+        if (t == null) return "dark";
+        String v = t.trim().toLowerCase();
+        return (v.equals("light") || v.equals("system") || v.equals("dark")) ? v : "dark";
     }
 
     private String safeTrim(String v) {

@@ -170,6 +170,37 @@ import { RepoStore } from '../../core/state/repo.store';
               </div>
             </div>
 
+            <!-- THEME -->
+            <div class="field-group">
+              <label class="field-label">Appearance / Theme</label>
+              <div class="theme-segmented">
+                <button
+                  type="button"
+                  class="theme-opt"
+                  [class.active]="theme() === 'dark'"
+                  (click)="selectTheme('dark')"
+                >
+                  Dark
+                </button>
+                <button
+                  type="button"
+                  class="theme-opt"
+                  [class.active]="theme() === 'light'"
+                  (click)="selectTheme('light')"
+                >
+                  Light
+                </button>
+                <button
+                  type="button"
+                  class="theme-opt"
+                  [class.active]="theme() === 'system'"
+                  (click)="selectTheme('system')"
+                >
+                  Auto (System)
+                </button>
+              </div>
+            </div>
+
             <!-- DEFAULT PULL -->
             <div class="field-group">
               <label class="field-label">Default Pull / Fetch Operation</label>
@@ -481,6 +512,31 @@ import { RepoStore } from '../../core/state/repo.store';
       background: rgba(167, 139, 250, 0.25);
       border-color: rgba(167, 139, 250, 0.65);
     }
+    .theme-segmented {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding: 4px;
+      background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+    }
+    .theme-opt {
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-align: center;
+    }
+    .theme-opt:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .theme-opt.active {
+      background: var(--accent-blue);
+      color: #09101c;
+    }
     .modal-footer {
       display: flex;
       justify-content: flex-end;
@@ -529,6 +585,7 @@ export class SettingsModalComponent implements OnDestroy {
   private readonly api = inject(GitApiService);
 
   readonly defaultPullMode = signal('ff-possible');
+  readonly theme = signal<'dark' | 'light' | 'system'>('dark');
   readonly aiCommand = signal('');
   readonly aiPresets = ['codex', 'codex -C {dir}', 'claude', 'agy', 'agy {dir}'];
   readonly newProfileLabel = signal('');
@@ -543,6 +600,7 @@ export class SettingsModalComponent implements OnDestroy {
     effect(() => {
       if (this.store.settingsOpen()) {
         this.defaultPullMode.set(this.store.settings().defaultPullMode || 'ff-possible');
+        this.theme.set(this.store.settings().theme || 'dark');
         this.aiCommand.set(this.store.settings().aiCommand || '');
       } else {
         this.stopPolling(true);
@@ -684,15 +742,22 @@ export class SettingsModalComponent implements OnDestroy {
     }
   }
 
+  selectTheme(mode: 'dark' | 'light' | 'system'): void {
+    this.theme.set(mode);
+    this.store.applyTheme(mode);
+  }
+
   saveGeneral(): void {
     this.store.saveSettings({
       defaultPullMode: this.defaultPullMode(),
+      theme: this.theme(),
       aiCommand: this.aiCommand().trim()
     });
   }
 
   close(): void {
     this.stopPolling(true);
+    this.store.applyTheme(this.store.settings().theme || 'dark');
     this.store.settingsOpen.set(false);
   }
 

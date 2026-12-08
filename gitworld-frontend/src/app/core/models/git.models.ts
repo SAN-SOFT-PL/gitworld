@@ -168,6 +168,7 @@ export interface AppSettings {
   githubUser: string;
   githubConnected: boolean;
   aiCommand?: string;
+  theme?: 'dark' | 'light' | 'system';
 }
 
 export interface TerminalTab {

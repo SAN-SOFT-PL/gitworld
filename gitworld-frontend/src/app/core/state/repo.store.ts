@@ -1,4 +1,4 @@
-import { Injectable, computed, signal } from '@angular/core';
+import { Injectable, computed, effect, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { GitApiService } from '../services/git-api.service';
 import {
@@ -72,7 +72,8 @@ export class RepoStore {
     githubClientId: '',
     githubUser: '',
     githubConnected: false,
-    aiCommand: ''
+    aiCommand: '',
+    theme: 'dark'
   });
   readonly activeProfile = computed(() => {
     const s = this.settings();
@@ -82,13 +83,34 @@ export class RepoStore {
   readonly remoteConflict = signal<{ remoteBranch: string; localName: string } | null>(null);
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private themeMediaQuery = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-color-scheme: light)')
+    : null;
 
   constructor(private api: GitApiService) {
+    effect(() => {
+      this.applyTheme(this.settings().theme || 'dark');
+    });
+
+    this.themeMediaQuery?.addEventListener('change', () => {
+      if ((this.settings().theme || 'dark') === 'system') {
+        this.applyTheme('system');
+      }
+    });
+
     this.api.repoRefresh$.subscribe((repoId) => {
       if (repoId === this.activeTabId()) {
         this.refreshActiveRepo(false);
       }
     });
+  }
+
+  applyTheme(mode: 'dark' | 'light' | 'system' = 'dark'): void {
+    if (typeof document === 'undefined') return;
+    const resolved = mode === 'system'
+      ? (this.themeMediaQuery?.matches ? 'light' : 'dark')
+      : mode;
+    document.documentElement.setAttribute('data-theme', resolved);
   }
 
   async bootstrap(): Promise<void> {
