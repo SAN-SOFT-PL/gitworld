@@ -137,11 +137,11 @@ mvn clean package
 ```
 
 Build outputs:
-- Backend executable JAR: `gitworld-backend/target/gitworld-backend-1.0.5.jar`
+- Backend executable JAR: `gitworld-backend/target/gitworld-backend-1.1.0.jar`
 - Desktop bundle: `gitworld-desktop/dist/`
 
 ```bash
-./gitworld-desktop/dist/GitWorld-1.0.5.AppImage
+./gitworld-desktop/dist/GitWorld-1.1.0.AppImage
 ```
 
 ### macOS First Launch
