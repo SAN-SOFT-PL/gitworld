@@ -16,6 +16,14 @@
 
 > ⚡ **Note:** This is a heavily vibecoded app and is provided **"as is"**, with **no warranty** of any kind.
 
+### macOS First Launch
+
+Because the macOS build is unsigned, macOS Gatekeeper may block it on first launch. Run this one-liner in Terminal after moving `GitWorld.app` to `/Applications`:
+
+```bash
+sudo xattr -cr /Applications/GitWorld.app
+```
+
 ---
 
 ## Features
