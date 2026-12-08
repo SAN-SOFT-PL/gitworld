@@ -5,6 +5,7 @@ import {
   AppSettings,
   CommitDetails,
   DiffResponse,
+  ConflictFile,
   GitCommandResult,
   GraphResponse,
   RefsResponse,
@@ -245,6 +246,29 @@ export class GitApiService {
     return this.http.put<{ path: string; saved: boolean }>(
       this.url(`/api/repos/${repoId}/file`),
       { path, content },
+      { headers: this.headers() }
+    );
+  }
+
+  getConflict(repoId: string, path: string): Observable<ConflictFile> {
+    return this.http.get<ConflictFile>(
+      this.url(`/api/repos/${repoId}/conflict?path=${encodeURIComponent(path)}`),
+      { headers: this.headers() }
+    );
+  }
+
+  resolveConflict(repoId: string, path: string, content: string, deleteFile = false): Observable<GitCommandResult> {
+    return this.http.post<GitCommandResult>(
+      this.url(`/api/repos/${repoId}/conflict/resolve`),
+      { path, content, deleteFile },
+      { headers: this.headers() }
+    );
+  }
+
+  abortMerge(repoId: string): Observable<GitCommandResult> {
+    return this.http.post<GitCommandResult>(
+      this.url(`/api/repos/${repoId}/merge/abort`),
+      {},
       { headers: this.headers() }
     );
   }

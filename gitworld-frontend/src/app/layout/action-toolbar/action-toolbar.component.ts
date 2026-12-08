@@ -148,13 +148,13 @@ type PullMode = 'fetch' | 'ff-possible' | 'ff-only' | 'rebase';
         </button>
 
         <button
-          class="gk-btn"
+          class="gk-btn ai-launch-btn"
           [disabled]="!store.activeTabId()"
-          (click)="store.openExternalTerminal()"
-          title="Open OS terminal in repository"
+          (click)="store.openAiTerminal()"
+          title="Open AI Agent in terminal (configure command in Settings)"
         >
-          <span class="gk-label">Ext Term</span>
-          <lucide-icon name="external-link" [size]="16"></lucide-icon>
+          <span class="gk-label ai-label">AI</span>
+          <lucide-icon name="sparkles" [size]="16" class="ai-icon"></lucide-icon>
         </button>
       </div>
 
@@ -307,6 +307,16 @@ type PullMode = 'fetch' | 'ff-possible' | 'ff-only' | 'rebase';
     .gk-btn:disabled {
       opacity: 0.4;
       cursor: not-allowed;
+    }
+    .ai-launch-btn:not(:disabled) .ai-icon {
+      color: #a78bfa;
+      filter: drop-shadow(0 0 6px rgba(167, 139, 250, 0.55));
+    }
+    .ai-launch-btn:not(:disabled) .ai-label {
+      background: linear-gradient(90deg, #7dd3fc, #c084fc);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      font-weight: 700;
     }
     .gk-sep {
       width: 1px;

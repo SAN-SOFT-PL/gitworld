@@ -32,7 +32,8 @@ public class SettingsService {
             String sshKeyPath,
             String githubClientId,
             String githubUser,
-            boolean githubConnected
+            boolean githubConnected,
+            String aiCommand
     ) {}
 
     public record StoredProfile(
@@ -48,6 +49,7 @@ public class SettingsService {
             String activeProfileId,
             List<StoredProfile> profiles,
             String githubClientId,
+            String aiCommand,
             // Legacy single-profile fields for automatic migration
             String sshKeyPath,
             String githubUser,
@@ -57,7 +59,7 @@ public class SettingsService {
     private final ObjectMapper objectMapper;
     private final Path settingsFile;
     private volatile StoredSettings current = new StoredSettings(
-            "ff-possible", null, new ArrayList<>(), "", "", "", ""
+            "ff-possible", null, new ArrayList<>(), "", "", "", "", ""
     );
 
     public SettingsService(ObjectMapper objectMapper) {
@@ -111,6 +113,7 @@ public class SettingsService {
                     activeId,
                     profiles,
                     safeTrim(loaded.githubClientId()),
+                    safeTrim(loaded.aiCommand()),
                     "",
                     "",
                     ""
@@ -130,7 +133,7 @@ public class SettingsService {
                 : "Default (" + Paths.get(detectedKey).getFileName() + ")";
         String id = "default";
         List<StoredProfile> list = List.of(new StoredProfile(id, label, "", "", detectedKey));
-        current = new StoredSettings(current.defaultPullMode(), id, list, current.githubClientId(), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), id, list, current.githubClientId(), safeTrim(current.aiCommand()), "", "", "");
         persist();
     }
 
@@ -185,11 +188,13 @@ public class SettingsService {
         if (incoming == null) return toPublicDto(current);
         String pullMode = isBlank(incoming.defaultPullMode()) ? "ff-possible" : incoming.defaultPullMode().trim();
         String clientId = incoming.githubClientId() != null ? incoming.githubClientId().trim() : current.githubClientId();
+        String aiCommand = incoming.aiCommand() != null ? incoming.aiCommand().trim() : safeTrim(current.aiCommand());
         current = new StoredSettings(
                 pullMode,
                 current.activeProfileId(),
                 new ArrayList<>(current.profiles()),
                 clientId,
+                aiCommand,
                 "", "", ""
         );
         persist();
@@ -235,7 +240,7 @@ public class SettingsService {
         }
 
         String nextClientId = isBlank(clientId) ? current.githubClientId() : clientId.trim();
-        current = new StoredSettings(current.defaultPullMode(), resolvedId, list, nextClientId, "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), resolvedId, list, nextClientId, safeTrim(current.aiCommand()), "", "", "");
         persist();
         return toPublicDto(current);
     }
@@ -255,14 +260,14 @@ public class SettingsService {
                 break;
             }
         }
-        current = new StoredSettings(current.defaultPullMode(), current.activeProfileId(), list, current.githubClientId(), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), current.activeProfileId(), list, current.githubClientId(), safeTrim(current.aiCommand()), "", "", "");
         persist();
         return toPublicDto(current);
     }
 
     public synchronized AppSettingsDto activateProfile(String profileId) {
         if (current.profiles().stream().anyMatch(p -> p.id().equals(profileId))) {
-            current = new StoredSettings(current.defaultPullMode(), profileId, new ArrayList<>(current.profiles()), current.githubClientId(), "", "", "");
+            current = new StoredSettings(current.defaultPullMode(), profileId, new ArrayList<>(current.profiles()), current.githubClientId(), safeTrim(current.aiCommand()), "", "", "");
             persist();
         }
         return toPublicDto(current);
@@ -275,7 +280,7 @@ public class SettingsService {
         if (profileId.equals(nextActive)) {
             nextActive = list.isEmpty() ? null : list.get(0).id();
         }
-        current = new StoredSettings(current.defaultPullMode(), nextActive, list, current.githubClientId(), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), nextActive, list, current.githubClientId(), safeTrim(current.aiCommand()), "", "", "");
         persist();
         return toPublicDto(current);
     }
@@ -304,7 +309,8 @@ public class SettingsService {
                 active.map(StoredProfile::sshKeyPath).orElse(""),
                 s.githubClientId(),
                 active.map(StoredProfile::githubUser).orElse(""),
-                active.map(p -> !isBlank(p.githubToken())).orElse(false)
+                active.map(p -> !isBlank(p.githubToken())).orElse(false),
+                safeTrim(s.aiCommand())
         );
     }
 

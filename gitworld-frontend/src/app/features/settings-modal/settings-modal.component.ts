@@ -145,6 +145,31 @@ import { RepoStore } from '../../core/state/repo.store';
               }
             </div>
 
+            <!-- AI AGENT TERMINAL COMMAND -->
+            <div class="field-group section-box">
+              <div class="section-top">
+                <label class="field-label">AI Agent Terminal Command</label>
+                <span class="field-hint">
+                  Command run when clicking <strong>AI</strong>. Placeholders: <code>&#123;dir&#125;</code> / <code>&#123;path&#125;</code> (repo folder), <code>&#123;branch&#125;</code>.
+                </span>
+              </div>
+              <input
+                type="text"
+                class="text-input"
+                [ngModel]="aiCommand()"
+                (ngModelChange)="aiCommand.set($event)"
+                placeholder="e.g. codex -C {dir}, claude, or agy {dir}"
+              />
+              <div class="preset-row">
+                <span class="preset-label">Presets:</span>
+                @for (preset of aiPresets; track preset) {
+                  <button type="button" class="preset-chip" (click)="aiCommand.set(preset)">
+                    {{ preset }}
+                  </button>
+                }
+              </div>
+            </div>
+
             <!-- DEFAULT PULL -->
             <div class="field-group">
               <label class="field-label">Default Pull / Fetch Operation</label>
@@ -419,6 +444,43 @@ import { RepoStore } from '../../core/state/repo.store';
     .select-input:focus {
       border-color: rgba(120, 183, 234, 0.5);
     }
+    .text-input {
+      width: 100%;
+      padding: 8px 10px;
+      background: rgba(0, 0, 0, 0.32);
+      color: var(--text-primary);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      outline: none;
+    }
+    .text-input:focus {
+      border-color: rgba(120, 183, 234, 0.55);
+    }
+    .preset-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .preset-label {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .preset-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(167, 139, 250, 0.14);
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      color: #ddd6fe;
+    }
+    .preset-chip:hover {
+      background: rgba(167, 139, 250, 0.25);
+      border-color: rgba(167, 139, 250, 0.65);
+    }
     .modal-footer {
       display: flex;
       justify-content: flex-end;
@@ -467,6 +529,8 @@ export class SettingsModalComponent implements OnDestroy {
   private readonly api = inject(GitApiService);
 
   readonly defaultPullMode = signal('ff-possible');
+  readonly aiCommand = signal('');
+  readonly aiPresets = ['codex', 'codex -C {dir}', 'claude', 'agy', 'agy {dir}'];
   readonly newProfileLabel = signal('');
   readonly oauthPending = signal(false);
   readonly oauthError = signal<string | null>(null);
@@ -479,6 +543,7 @@ export class SettingsModalComponent implements OnDestroy {
     effect(() => {
       if (this.store.settingsOpen()) {
         this.defaultPullMode.set(this.store.settings().defaultPullMode || 'ff-possible');
+        this.aiCommand.set(this.store.settings().aiCommand || '');
       } else {
         this.stopPolling(true);
       }
@@ -621,7 +686,8 @@ export class SettingsModalComponent implements OnDestroy {
 
   saveGeneral(): void {
     this.store.saveSettings({
-      defaultPullMode: this.defaultPullMode()
+      defaultPullMode: this.defaultPullMode(),
+      aiCommand: this.aiCommand().trim()
     });
   }
 

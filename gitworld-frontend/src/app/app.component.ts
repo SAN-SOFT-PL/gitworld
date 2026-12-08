@@ -8,6 +8,7 @@ import { LeftSidebarComponent } from './features/left-sidebar/left-sidebar.compo
 import { CommitGraphComponent } from './features/commit-graph/commit-graph.component';
 import { RightSidebarComponent } from './features/right-sidebar/right-sidebar.component';
 import { DiffViewerComponent } from './features/diff-viewer/diff-viewer.component';
+import { ConflictResolverComponent } from './features/conflict-resolver/conflict-resolver.component';
 import { TerminalDrawerComponent } from './features/terminal-drawer/terminal-drawer.component';
 import { FolderPickerModalComponent } from './features/folder-picker/folder-picker-modal.component';
 import { PromptModalComponent } from './shared/prompt-modal/prompt-modal.component';
@@ -28,6 +29,7 @@ import { CloneModalComponent } from './features/clone-modal/clone-modal.componen
     CommitGraphComponent,
     RightSidebarComponent,
     DiffViewerComponent,
+    ConflictResolverComponent,
     TerminalDrawerComponent,
     FolderPickerModalComponent,
     PromptModalComponent,
@@ -48,9 +50,42 @@ export class AppComponent implements OnInit {
 
   @HostListener('window:keydown', ['$event'])
   onWindowKeydown(event: KeyboardEvent): void {
-    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'o') {
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod || event.altKey) return;
+
+    const key = event.key.toLowerCase();
+    if (!event.shiftKey && key === 'o') {
       event.preventDefault();
       this.store.showHome();
+      return;
+    }
+
+    if (this.store.activeConflict()) {
+      return;
+    }
+
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable ||
+        !!target.closest('.xterm'))
+    ) {
+      return;
+    }
+
+    if (!event.shiftKey && key === 'z') {
+      if (this.store.undoState().canUndo && !this.store.busyAction()) {
+        event.preventDefault();
+        this.store.undo();
+      }
+    } else if ((!event.shiftKey && key === 'y') || (event.shiftKey && key === 'z')) {
+      if (this.store.undoState().canRedo && !this.store.busyAction()) {
+        event.preventDefault();
+        this.store.redo();
+      }
     }
   }
 }
