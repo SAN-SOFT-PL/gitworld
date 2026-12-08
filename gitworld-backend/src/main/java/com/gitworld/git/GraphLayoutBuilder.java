@@ -32,7 +32,13 @@ public class GraphLayoutBuilder {
             "#ce9178", "#4fc1ff", "#b5cea8", "#f44747"
     );
 
+    private record LaneSlot(String sha, String color) {}
+
     public GraphResponseDto buildGraph(Repository repo, int skip, int limit, int wipCount) throws IOException {
+        return buildGraph(repo, skip, limit, wipCount, false);
+    }
+
+    public GraphResponseDto buildGraph(Repository repo, int skip, int limit, int wipCount, boolean fullMode) throws IOException {
         Map<String, List<RefBadgeDto>> refsBySha = collectRefsBySha(repo);
         ObjectId headId = repo.resolve(Constants.HEAD);
         String headSha = headId != null ? headId.getName() : null;
@@ -70,30 +76,33 @@ public class GraphLayoutBuilder {
             }
         }
 
-        List<String> activeLanes = new ArrayList<>();
+        List<LaneSlot> activeLanes = new ArrayList<>();
         List<CommitNodeDto> nodes = new ArrayList<>(commits.size());
+        int colorSeq = 0;
 
         for (RevCommit commit : commits) {
             String sha = commit.getId().getName();
-            int lane = activeLanes.indexOf(sha);
+            int lane = indexOfSha(activeLanes, sha);
+            String color;
             if (lane == -1) {
-                lane = firstFreeLane(activeLanes);
+                lane = fullMode ? activeLanes.size() : firstFreeLane(activeLanes);
+                color = fullMode ? LANE_COLORS.get((colorSeq++) % LANE_COLORS.size()) : colorForLane(lane);
                 setLane(activeLanes, lane, null);
+            } else {
+                color = activeLanes.get(lane).color();
             }
-
-            String color = colorForLane(lane);
 
             List<GraphEdgeDto> incomingEdges = new ArrayList<>();
             List<PassingLaneDto> passingLanes = new ArrayList<>();
 
             for (int l = 0; l < activeLanes.size(); l++) {
-                String expectedSha = activeLanes.get(l);
-                if (expectedSha == null) continue;
-                if (expectedSha.equals(sha)) {
-                    incomingEdges.add(new GraphEdgeDto(sha, sha, l, lane, colorForLane(l)));
+                LaneSlot slot = activeLanes.get(l);
+                if (slot == null) continue;
+                if (slot.sha().equals(sha)) {
+                    incomingEdges.add(new GraphEdgeDto(sha, sha, l, lane, slot.color()));
                     activeLanes.set(l, null);
                 } else {
-                    passingLanes.add(new PassingLaneDto(l, colorForLane(l)));
+                    passingLanes.add(new PassingLaneDto(l, slot.color()));
                 }
             }
 
@@ -105,16 +114,23 @@ public class GraphLayoutBuilder {
             List<GraphEdgeDto> outgoingEdges = new ArrayList<>();
             for (int pIdx = 0; pIdx < parentIds.size(); pIdx++) {
                 String parentSha = parentIds.get(pIdx);
-                int targetLane = activeLanes.indexOf(parentSha);
+                int targetLane = indexOfSha(activeLanes, parentSha);
+                String edgeColor;
                 if (targetLane == -1) {
+                    String targetColor;
                     if (pIdx == 0 && (lane >= activeLanes.size() || activeLanes.get(lane) == null)) {
                         targetLane = lane;
+                        targetColor = color;
                     } else {
-                        targetLane = firstFreeLane(activeLanes);
+                        targetLane = fullMode ? activeLanes.size() : firstFreeLane(activeLanes);
+                        targetColor = fullMode ? LANE_COLORS.get((colorSeq++) % LANE_COLORS.size()) : colorForLane(targetLane);
                     }
-                    setLane(activeLanes, targetLane, parentSha);
+                    setLane(activeLanes, targetLane, new LaneSlot(parentSha, targetColor));
+                    edgeColor = targetColor;
+                } else {
+                    edgeColor = fullMode ? color : activeLanes.get(targetLane).color();
                 }
-                outgoingEdges.add(new GraphEdgeDto(sha, parentSha, lane, targetLane, colorForLane(targetLane)));
+                outgoingEdges.add(new GraphEdgeDto(sha, parentSha, lane, targetLane, edgeColor));
             }
 
             while (!activeLanes.isEmpty() && activeLanes.get(activeLanes.size() - 1) == null) {
@@ -146,14 +162,24 @@ public class GraphLayoutBuilder {
         return LANE_COLORS.get(lane % LANE_COLORS.size());
     }
 
-    private void setLane(List<String> lanes, int index, String sha) {
+    private int indexOfSha(List<LaneSlot> lanes, String sha) {
+        for (int i = 0; i < lanes.size(); i++) {
+            LaneSlot slot = lanes.get(i);
+            if (slot != null && slot.sha().equals(sha)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void setLane(List<LaneSlot> lanes, int index, LaneSlot slot) {
         while (lanes.size() <= index) {
             lanes.add(null);
         }
-        lanes.set(index, sha);
+        lanes.set(index, slot);
     }
 
-    private int firstFreeLane(List<String> lanes) {
+    private int firstFreeLane(List<LaneSlot> lanes) {
         for (int i = 0; i < lanes.size(); i++) {
             if (lanes.get(i) == null) {
                 return i;

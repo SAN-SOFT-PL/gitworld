@@ -30,6 +30,7 @@ export class GitApiService {
   private apiBase = '';
   private ws: WebSocket | null = null;
   readonly repoRefresh$ = new Subject<string>();
+  readonly cloneProgress$ = new Subject<{ line: string; percent: number | null }>();
 
   constructor(private http: HttpClient) {}
 
@@ -73,6 +74,11 @@ export class GitApiService {
           const data = JSON.parse(event.data);
           if (data?.type === 'REFRESH' && data.repoId) {
             this.repoRefresh$.next(data.repoId);
+          } else if (data?.type === 'CLONE_PROGRESS') {
+            this.cloneProgress$.next({
+              line: data.line || '',
+              percent: typeof data.percent === 'number' && data.percent >= 0 ? data.percent : null
+            });
           }
         } catch {
         }
@@ -215,6 +221,14 @@ export class GitApiService {
     );
   }
 
+  cancelClone(): Observable<{ cancelled: boolean }> {
+    return this.http.post<{ cancelled: boolean }>(
+      this.url('/api/tabs/clone/cancel'),
+      {},
+      { headers: this.headers() }
+    );
+  }
+
   closeTab(id: string): Observable<void> {
     return this.http.delete<void>(this.url(`/api/tabs/${id}`), { headers: this.headers() });
   }
@@ -223,8 +237,11 @@ export class GitApiService {
     return this.http.put<void>(this.url(`/api/tabs/${id}/activate`), {}, { headers: this.headers() });
   }
 
-  getGraph(repoId: string, skip = 0, limit = 200): Observable<GraphResponse> {
-    return this.http.get<GraphResponse>(this.url(`/api/repos/${repoId}/graph?skip=${skip}&limit=${limit}`), { headers: this.headers() });
+  getGraph(repoId: string, skip = 0, limit = 200, mode: 'compact' | 'full' = 'compact'): Observable<GraphResponse> {
+    return this.http.get<GraphResponse>(
+      this.url(`/api/repos/${repoId}/graph?skip=${skip}&limit=${limit}&mode=${mode}`),
+      { headers: this.headers() }
+    );
   }
 
   getStatus(repoId: string): Observable<StatusResponse> {

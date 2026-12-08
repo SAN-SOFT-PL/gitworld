@@ -20,6 +20,8 @@ import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.treewalk.AbstractTreeIterator;
 import org.eclipse.jgit.treewalk.CanonicalTreeParser;
 import org.eclipse.jgit.treewalk.EmptyTreeIterator;
+import com.gitworld.config.RepoEventsWebSocketHandler;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
@@ -37,6 +39,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class GitRepositoryService {
@@ -48,6 +52,7 @@ public class GitRepositoryService {
     private final WorkspaceService workspaceService;
     private final GraphLayoutBuilder graphLayoutBuilder;
     private final GitCliExecutor cli;
+    private final RepoEventsWebSocketHandler eventsHandler;
     private final Map<String, Deque<UndoStep>> undoStacks = new ConcurrentHashMap<>();
     private final Map<String, Deque<UndoStep>> redoStacks = new ConcurrentHashMap<>();
 
@@ -56,17 +61,33 @@ public class GitRepositoryService {
             GraphLayoutBuilder graphLayoutBuilder,
             GitCliExecutor cli
     ) {
+        this(workspaceService, graphLayoutBuilder, cli, null);
+    }
+
+    @Autowired
+    public GitRepositoryService(
+            WorkspaceService workspaceService,
+            GraphLayoutBuilder graphLayoutBuilder,
+            GitCliExecutor cli,
+            RepoEventsWebSocketHandler eventsHandler
+    ) {
         this.workspaceService = workspaceService;
         this.graphLayoutBuilder = graphLayoutBuilder;
         this.cli = cli;
+        this.eventsHandler = eventsHandler;
     }
 
     public GraphResponseDto getGraph(String repoId, int skip, int limit) throws Exception {
+        return getGraph(repoId, skip, limit, "compact");
+    }
+
+    public GraphResponseDto getGraph(String repoId, int skip, int limit, String mode) throws Exception {
         Path path = workspaceService.requireRepoPath(repoId);
         try (Repository repo = openRepo(path); Git git = new Git(repo)) {
             Status status = git.status().call();
             int wipCount = status.getUncommittedChanges().size() + status.getUntracked().size();
-            return graphLayoutBuilder.buildGraph(repo, skip, limit, wipCount);
+            boolean fullMode = "full".equalsIgnoreCase(mode);
+            return graphLayoutBuilder.buildGraph(repo, skip, limit, wipCount, fullMode);
         }
     }
 
@@ -561,11 +582,49 @@ public class GitRepositoryService {
             throw new IllegalArgumentException("Target directory already exists: " + target);
         }
 
-        GitCommandResult res = cli.runTracked("clone", parent, "clone", url.trim(), target.toString());
+        GitCommandResult res = cli.runStreaming("clone", parent, 0, line -> {
+            if (eventsHandler != null) {
+                int pct = parseProgressPercent(line);
+                eventsHandler.broadcastCloneProgress(line, pct);
+            }
+        }, "clone", "--progress", url.trim(), target.toString());
         if (!res.success()) {
+            deleteQuietly(target);
             throw new IllegalArgumentException(res.stderr().isBlank() ? res.stdout() : res.stderr());
         }
         return target;
+    }
+
+    public boolean cancelClone() {
+        return cli.cancel("clone");
+    }
+
+    private static final Pattern PROGRESS_PCT_PATTERN = Pattern.compile("(\\d{1,3})%");
+
+    private int parseProgressPercent(String line) {
+        if (line == null) return -1;
+        Matcher m = PROGRESS_PCT_PATTERN.matcher(line);
+        if (m.find()) {
+            try {
+                int pct = Integer.parseInt(m.group(1));
+                return Math.max(0, Math.min(100, pct));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return -1;
+    }
+
+    private void deleteQuietly(Path dir) {
+        if (dir == null || !Files.exists(dir)) return;
+        try (var walk = Files.walk(dir)) {
+            walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                }
+            });
+        } catch (IOException ignored) {
+        }
     }
 
     private String inferRepoName(String url) {

@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * Executes native git CLI commands in a repository directory so user SSH agents,
@@ -41,6 +43,16 @@ public class GitCliExecutor {
     }
 
     public GitCommandResult runTracked(String repoId, Path repoDir, String... args) {
+        return runStreaming(repoId, repoDir, DEFAULT_TIMEOUT_SECONDS, null, args);
+    }
+
+    public GitCommandResult runStreaming(
+            String repoId,
+            Path repoDir,
+            long timeoutSeconds,
+            Consumer<String> lineConsumer,
+            String... args
+    ) {
         List<String> cmd = new ArrayList<>();
         cmd.add("git");
 
@@ -79,10 +91,12 @@ public class GitCliExecutor {
             StringBuilder stdout = new StringBuilder();
             StringBuilder stderr = new StringBuilder();
 
-            Thread outThread = Thread.startVirtualThread(() -> readStream(process.getInputStream(), stdout));
-            Thread errThread = Thread.startVirtualThread(() -> readStream(process.getErrorStream(), stderr));
+            Thread outThread = Thread.startVirtualThread(() -> readStream(process.getInputStream(), stdout, lineConsumer));
+            Thread errThread = Thread.startVirtualThread(() -> readStream(process.getErrorStream(), stderr, lineConsumer));
 
-            boolean finished = process.waitFor(DEFAULT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            boolean finished = timeoutSeconds <= 0
+                    ? waitUnbounded(process)
+                    : process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
                 return new GitCommandResult(false, stdout.toString(), "Git command timed out", -1);
@@ -120,14 +134,41 @@ public class GitCliExecutor {
         };
     }
 
-    private void readStream(java.io.InputStream stream, StringBuilder target) {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
+    private boolean waitUnbounded(Process process) throws InterruptedException {
+        process.waitFor();
+        return true;
+    }
+
+    private void readStream(InputStream stream, StringBuilder target, Consumer<String> lineConsumer) {
+        try (InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+            StringBuilder lineBuf = new StringBuilder();
+            int ch;
+            while ((ch = reader.read()) != -1) {
+                if (ch == '\r' || ch == '\n') {
+                    if (!lineBuf.isEmpty()) {
+                        String line = lineBuf.toString();
+                        lineBuf.setLength(0);
+                        if (!target.isEmpty()) {
+                            target.append('\n');
+                        }
+                        target.append(line);
+                        if (lineConsumer != null) {
+                            lineConsumer.accept(line);
+                        }
+                    }
+                } else {
+                    lineBuf.append((char) ch);
+                }
+            }
+            if (!lineBuf.isEmpty()) {
+                String line = lineBuf.toString();
                 if (!target.isEmpty()) {
                     target.append('\n');
                 }
                 target.append(line);
+                if (lineConsumer != null) {
+                    lineConsumer.accept(line);
+                }
             }
         } catch (IOException ignored) {
         }

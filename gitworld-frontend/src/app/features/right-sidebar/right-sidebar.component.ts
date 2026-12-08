@@ -26,6 +26,15 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
                 @if (store.conflictedFiles().length > 0 || store.status()?.inProgressOp) {
                   <button class="abort-btn" type="button" (click)="store.abortMerge()">{{ abortLabel() }}</button>
                 }
+                <button
+                  class="discard-all-btn"
+                  type="button"
+                  (click)="discardAll()"
+                  [disabled]="!(store.sortedUnstaged().length)"
+                  title="Discard all unstaged changes and remove untracked files"
+                >
+                  Discard All
+                </button>
                 <button (click)="stageAll()" [disabled]="!(store.sortedUnstaged().length)">Stage All</button>
               </div>
             </div>
@@ -228,6 +237,10 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     }
     .abort-btn:hover {
       background: rgba(248, 81, 73, 0.32);
+    }
+    .discard-all-btn:not(:disabled):hover {
+      background: rgba(248, 81, 73, 0.22);
+      color: var(--accent-red);
     }
     .conflict-row {
       background: rgba(210, 153, 34, 0.04);
@@ -550,6 +563,13 @@ export class RightSidebarComponent {
   discardFile(path: string): void {
     if (!window.confirm(`Discard all local changes in "${path}"?`)) return;
     this.store.runGitAction('Discard', id => firstValueFrom(this.api.discard(id, [path])));
+  }
+
+  discardAll(): void {
+    const count = this.store.sortedUnstaged().length;
+    if (!count) return;
+    if (!window.confirm(`Discard ALL unstaged changes (${count} file${count === 1 ? '' : 's'}) and remove untracked files?`)) return;
+    this.store.runGitAction('Discard All', id => firstValueFrom(this.api.discard(id, [])));
   }
 
   async loadLastMessage(): Promise<void> {

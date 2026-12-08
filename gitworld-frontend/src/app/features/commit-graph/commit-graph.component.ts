@@ -24,6 +24,10 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
         @if (visibleCols().graph) {
           <div class="col-cell col-graph" [style.width.px]="effectiveGraphWidth()">
             <span>Graph</span>
+            <div class="graph-mode-switch" (mousedown)="$event.stopPropagation()" (click)="$event.stopPropagation()" title="Switch graph lane layout mode">
+              <button type="button" [class.active]="store.graphMode() === 'compact'" (click)="store.setGraphMode('compact')">COMPACT</button>
+              <button type="button" [class.active]="store.graphMode() === 'full'" (click)="store.setGraphMode('full')">FULL</button>
+            </div>
             <span class="col-resizer" (mousedown)="startResize($event, 'graph')" title="Drag to resize"></span>
           </div>
         }
@@ -867,6 +871,36 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     .col-vis-menu {
       min-width: 185px;
     }
+    .col-graph {
+      gap: 6px;
+      justify-content: space-between;
+      padding-right: 8px;
+    }
+    .graph-mode-switch {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px;
+      border-radius: 4px;
+      background: rgba(148, 163, 184, 0.12);
+      border: 1px solid var(--border-color);
+      flex-shrink: 0;
+    }
+    .graph-mode-switch button {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 1px 5px;
+      border-radius: 3px;
+      color: var(--text-muted);
+      line-height: 1.3;
+    }
+    .graph-mode-switch button:hover {
+      color: var(--text-primary);
+    }
+    .graph-mode-switch button.active {
+      background: var(--accent-blue);
+      color: #09101c;
+    }
     .ctx-check-item {
       display: flex;
       align-items: center;
@@ -1265,7 +1299,7 @@ export class CommitGraphComponent {
     return Math.min(max, 12);
   });
 
-  readonly graphWidth = computed(() => Math.max(110, (this.maxLane() + 2) * 16));
+  readonly graphWidth = computed(() => Math.max(136, (this.maxLane() + 2) * 16));
 
   laneX(lane: number): number {
     return 14 + lane * 16;

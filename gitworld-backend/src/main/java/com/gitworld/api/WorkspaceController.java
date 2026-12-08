@@ -49,6 +49,11 @@ public class WorkspaceController {
         return tab;
     }
 
+    @PostMapping("/clone/cancel")
+    public java.util.Map<String, Boolean> cancelClone() {
+        return java.util.Map.of("cancelled", gitService.cancelClone());
+    }
+
     @DeleteMapping("/{id}")
     public void closeTab(@PathVariable String id) {
         workspaceService.closeTab(id);
