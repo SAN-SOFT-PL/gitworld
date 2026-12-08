@@ -12,7 +12,11 @@ import {
   QuickLink,
   RefsResponse,
   RepoTab,
+  ReviewComment,
+  SmartSession,
+  SmartSessionSummary,
   StatusResponse,
+  SymbolMatch,
   WorkspaceSnapshot
 } from '../models/git.models';
 
@@ -31,15 +35,19 @@ export class GitApiService {
   private token = '';
   private apiBase = '';
   private smartViewFlag = false;
+  private sessionIdParam: string | null = null;
   private ws: WebSocket | null = null;
   readonly repoRefresh$ = new Subject<string>();
   readonly cloneProgress$ = new Subject<{ line: string; percent: number | null }>();
+  readonly sessionUpdated$ = new Subject<string>();
+  readonly sessionFocus$ = new Subject<{ sessionId: string; filePath: string; line?: number; side?: string }>();
 
   constructor(private http: HttpClient) {}
 
   async init(): Promise<void> {
     const params = new URLSearchParams(window.location.search);
     this.smartViewFlag = params.get('smartview') === '1';
+    this.sessionIdParam = params.get('session');
     if (window.gitworldDesktop) {
       const cfg = await window.gitworldDesktop.getConfig();
       this.token = cfg.token || '';
@@ -58,6 +66,10 @@ export class GitApiService {
 
   isSmartView(): boolean {
     return this.smartViewFlag;
+  }
+
+  getSessionId(): string | null {
+    return this.sessionIdParam;
   }
 
   getHttpBaseUrl(): string {
@@ -97,6 +109,15 @@ export class GitApiService {
             this.cloneProgress$.next({
               line: data.line || '',
               percent: typeof data.percent === 'number' && data.percent >= 0 ? data.percent : null
+            });
+          } else if (data?.type === 'SESSION_UPDATED' && data.sessionId) {
+            this.sessionUpdated$.next(data.sessionId);
+          } else if (data?.type === 'SESSION_FOCUS' && data.sessionId && data.filePath) {
+            this.sessionFocus$.next({
+              sessionId: data.sessionId,
+              filePath: data.filePath,
+              line: typeof data.line === 'number' ? data.line : undefined,
+              side: data.side || undefined
             });
           }
         } catch {
@@ -305,9 +326,24 @@ export class GitApiService {
     return this.http.get<RefsResponse>(this.url(`/api/repos/${repoId}/refs`), { headers: this.headers() });
   }
 
-  getWorkingFile(repoId: string, path: string): Observable<{ path: string; content: string }> {
+  getWorkingFile(repoId: string, path: string, sha?: string): Observable<{ path: string; content: string }> {
+    const q = sha ? `&sha=${encodeURIComponent(sha)}` : '';
     return this.http.get<{ path: string; content: string }>(
-      this.url(`/api/repos/${repoId}/file?path=${encodeURIComponent(path)}`),
+      this.url(`/api/repos/${repoId}/file?path=${encodeURIComponent(path)}${q}`),
+      { headers: this.headers() }
+    );
+  }
+
+  searchSymbols(repoId: string, q: string): Observable<SymbolMatch[]> {
+    return this.http.get<SymbolMatch[]>(
+      this.url(`/api/repos/${repoId}/symbols?q=${encodeURIComponent(q)}`),
+      { headers: this.headers() }
+    );
+  }
+
+  listRepoFiles(repoId: string, q = ''): Observable<string[]> {
+    return this.http.get<string[]>(
+      this.url(`/api/repos/${repoId}/files?q=${encodeURIComponent(q)}`),
       { headers: this.headers() }
     );
   }
@@ -525,5 +561,112 @@ export class GitApiService {
 
   openExternalTerminal(repoId: string): Observable<GitCommandResult> {
     return this.http.post<GitCommandResult>(this.url(`/api/repos/${repoId}/terminal/external`), {}, { headers: this.headers() });
+  }
+
+  createSmartSession(repoId: string, repoPath: string, title?: string): Observable<SmartSession> {
+    return this.http.post<SmartSession>(
+      this.url('/api/sessions'),
+      { repoId, repoPath, title },
+      { headers: this.headers() }
+    );
+  }
+
+  listSmartSessions(repoPath?: string): Observable<SmartSessionSummary[]> {
+    const q = repoPath ? `?repoPath=${encodeURIComponent(repoPath)}` : '';
+    return this.http.get<SmartSessionSummary[]>(
+      this.url(`/api/sessions${q}`),
+      { headers: this.headers() }
+    );
+  }
+
+  deleteSmartSession(sessionId: string): Observable<{ deleted: boolean }> {
+    return this.http.delete<{ deleted: boolean }>(
+      this.url(`/api/sessions/${encodeURIComponent(sessionId)}`),
+      { headers: this.headers() }
+    );
+  }
+
+  getMcpInfo(): Observable<{ command: string; args: string[]; mcpPath: string }> {
+    return this.http.get<{ command: string; args: string[]; mcpPath: string }>(
+      this.url('/api/mcp-info'),
+      { headers: this.headers() }
+    );
+  }
+
+  getSmartSession(sessionId: string): Observable<{ session: SmartSession; reviews: ReviewComment[] }> {
+    return this.http.get<{ session: SmartSession; reviews: ReviewComment[] }>(
+      this.url(`/api/sessions/${encodeURIComponent(sessionId)}`),
+      { headers: this.headers() }
+    );
+  }
+
+  updateSessionContext(
+    sessionId: string,
+    payload: { activeFile?: string; activeLine?: number; activeSide?: string; broadcastFocus?: boolean }
+  ): Observable<SmartSession> {
+    return this.http.patch<SmartSession>(
+      this.url(`/api/sessions/${encodeURIComponent(sessionId)}/context`),
+      payload,
+      { headers: this.headers() }
+    );
+  }
+
+  listSessionReviews(sessionId: string, status = 'all'): Observable<ReviewComment[]> {
+    return this.http.get<ReviewComment[]>(
+      this.url(`/api/sessions/${encodeURIComponent(sessionId)}/reviews?status=${encodeURIComponent(status)}`),
+      { headers: this.headers() }
+    );
+  }
+
+  addReviewComment(
+    sessionId: string,
+    payload: {
+      repoPath?: string;
+      filePath: string;
+      line?: number | null;
+      endLine?: number | null;
+      side?: string;
+      commitSha?: string | null;
+      hunkHeader?: string | null;
+      codeSnippet?: string | null;
+      author?: string;
+      text: string;
+    }
+  ): Observable<ReviewComment> {
+    return this.http.post<ReviewComment>(
+      this.url(`/api/sessions/${encodeURIComponent(sessionId)}/reviews`),
+      payload,
+      { headers: this.headers() }
+    );
+  }
+
+  replyToReview(reviewId: string, message: string, resolve = false, author = 'user'): Observable<ReviewComment> {
+    return this.http.post<ReviewComment>(
+      this.url(`/api/reviews/${encodeURIComponent(reviewId)}/reply`),
+      { author, message, resolve },
+      { headers: this.headers() }
+    );
+  }
+
+  updateReview(reviewId: string, payload: { status?: 'open' | 'resolved'; text?: string }): Observable<ReviewComment> {
+    return this.http.patch<ReviewComment>(
+      this.url(`/api/reviews/${encodeURIComponent(reviewId)}`),
+      payload,
+      { headers: this.headers() }
+    );
+  }
+
+  deleteReview(reviewId: string): Observable<{ deleted: boolean }> {
+    return this.http.delete<{ deleted: boolean }>(
+      this.url(`/api/reviews/${encodeURIComponent(reviewId)}`),
+      { headers: this.headers() }
+    );
+  }
+
+  clearSessionReviews(sessionId: string, scope: 'resolved' | 'all' = 'resolved'): Observable<{ deletedCount: number; scope: string }> {
+    return this.http.delete<{ deletedCount: number; scope: string }>(
+      this.url(`/api/sessions/${encodeURIComponent(sessionId)}/reviews?scope=${encodeURIComponent(scope)}`),
+      { headers: this.headers() }
+    );
   }
 }

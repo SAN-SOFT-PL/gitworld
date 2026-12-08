@@ -16,15 +16,25 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       @if (store.selectedMode() === 'WIP') {
         <div class="panel-header">
           <span class="panel-title">Working Changes ({{ store.wipCount() }})</span>
-          <button
-            type="button"
-            class="sort-toggle-btn"
-            [class.active]="fileSortMode() !== 'default'"
-            (click)="cycleSortMode()"
-            [title]="sortTooltip()"
-          >
-            {{ sortLabel() }}
-          </button>
+          <div class="panel-header-actions">
+            <button
+              type="button"
+              class="sort-toggle-btn"
+              (click)="store.repoFilePickerOpen.set(true)"
+              title="Open any repository file to view or comment (Ctrl+P)"
+            >
+              Open File
+            </button>
+            <button
+              type="button"
+              class="sort-toggle-btn"
+              [class.active]="fileSortMode() !== 'default'"
+              (click)="cycleSortMode()"
+              [title]="sortTooltip()"
+            >
+              {{ sortLabel() }}
+            </button>
+          </div>
         </div>
         <div class="wip-panel">
           <!-- UNSTAGED FILES -->
@@ -626,6 +636,11 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       border-radius: 3px;
       background: rgba(88, 166, 255, 0.12);
     }
+    .panel-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
     .sort-toggle-btn {
       font-size: 10.5px;
       font-weight: 700;
@@ -722,7 +737,16 @@ export class RightSidebarComponent {
 
   private sortFiles<T extends { path: string; changeType: string }>(list: T[], keepConflictsFirst: boolean): T[] {
     const mode = this.fileSortMode();
-    if (mode === 'default') return list;
+    if (mode === 'default') {
+      return [...list].sort((a, b) => {
+        if (keepConflictsFirst) {
+          const ac = a.changeType === 'CONFLICT' ? 0 : 1;
+          const bc = b.changeType === 'CONFLICT' ? 0 : 1;
+          if (ac !== bc) return ac - bc;
+        }
+        return this.comparePaths(a.path, b.path);
+      });
+    }
     const dir = mode === 'name-asc' ? 1 : -1;
     return [...list].sort((a, b) => {
       if (keepConflictsFirst) {
@@ -733,8 +757,19 @@ export class RightSidebarComponent {
       const na = this.fileNamePart(a.path).toLowerCase();
       const nb = this.fileNamePart(b.path).toLowerCase();
       const cmp = na.localeCompare(nb);
-      return cmp !== 0 ? cmp * dir : a.path.localeCompare(b.path) * dir;
+      return cmp !== 0 ? cmp * dir : this.comparePaths(a.path, b.path) * dir;
     });
+  }
+
+  private comparePaths(a: string, b: string): number {
+    const pa = a.split('/');
+    const pb = b.split('/');
+    const len = Math.min(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const cmp = pa[i].toLowerCase().localeCompare(pb[i].toLowerCase());
+      if (cmp !== 0) return cmp;
+    }
+    return pa.length - pb.length;
   }
 
   private loadSortMode(): 'default' | 'name-asc' | 'name-desc' {

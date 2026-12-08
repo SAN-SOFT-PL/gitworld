@@ -68,10 +68,6 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
         @if (visibleCols().graph) {
           <div class="col-cell col-graph" [style.width.px]="effectiveGraphWidth()">
             <span>Graph</span>
-            <div class="graph-mode-switch" (mousedown)="$event.stopPropagation()" (click)="$event.stopPropagation()" title="Switch graph lane layout mode">
-              <button type="button" [class.active]="store.graphMode() === 'compact'" (click)="store.setGraphMode('compact')">COMPACT</button>
-              <button type="button" [class.active]="store.graphMode() === 'full'" (click)="store.setGraphMode('full')">FULL</button>
-            </div>
             <span class="col-resizer" (mousedown)="startResize($event, 'graph')" title="Drag to resize"></span>
           </div>
         }
@@ -927,34 +923,7 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       min-width: 185px;
     }
     .col-graph {
-      gap: 6px;
-      justify-content: space-between;
       padding-right: 8px;
-    }
-    .graph-mode-switch {
-      display: inline-flex;
-      align-items: center;
-      padding: 1px;
-      border-radius: 4px;
-      background: rgba(148, 163, 184, 0.12);
-      border: 1px solid var(--border-color);
-      flex-shrink: 0;
-    }
-    .graph-mode-switch button {
-      font-size: 9px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      padding: 1px 5px;
-      border-radius: 3px;
-      color: var(--text-muted);
-      line-height: 1.3;
-    }
-    .graph-mode-switch button:hover {
-      color: var(--text-primary);
-    }
-    .graph-mode-switch button.active {
-      background: var(--accent-blue);
-      color: #09101c;
     }
     .ctx-check-item {
       display: flex;
@@ -1169,7 +1138,7 @@ export class CommitGraphComponent {
   readonly branchColWidth = signal(170);
   readonly graphColWidth = signal<number | null>(null);
   readonly authorColWidth = signal(165);
-  readonly dateColWidth = signal(100);
+  readonly dateColWidth = signal(66);
   readonly shaColWidth = signal(68);
   readonly effectiveGraphWidth = computed(() => this.graphColWidth() ?? this.graphWidth());
 
@@ -1399,7 +1368,7 @@ export class CommitGraphComponent {
     } else if (col === 'author-right') {
       this.authorColWidth.set(Math.max(80, Math.min(360, startWidth + dx)));
     } else if (col === 'date') {
-      this.dateColWidth.set(Math.max(65, Math.min(240, startWidth + dx)));
+      this.dateColWidth.set(Math.max(44, Math.min(240, startWidth + dx)));
     }
   }
 

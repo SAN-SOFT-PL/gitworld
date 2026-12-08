@@ -16,6 +16,8 @@ import { RemoteConflictModalComponent } from './shared/remote-conflict-modal/rem
 import { StatusBarComponent } from './layout/status-bar/status-bar.component';
 import { SettingsModalComponent } from './features/settings-modal/settings-modal.component';
 import { CloneModalComponent } from './features/clone-modal/clone-modal.component';
+import { ReviewDrawerComponent } from './features/review-drawer/review-drawer.component';
+import { RepoFilePickerComponent } from './features/repo-file-picker/repo-file-picker.component';
 
 @Component({
   selector: 'app-root',
@@ -36,7 +38,9 @@ import { CloneModalComponent } from './features/clone-modal/clone-modal.componen
     RemoteConflictModalComponent,
     StatusBarComponent,
     SettingsModalComponent,
-    CloneModalComponent
+    CloneModalComponent,
+    ReviewDrawerComponent,
+    RepoFilePickerComponent
   ],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss'
@@ -46,10 +50,54 @@ export class AppComponent implements OnInit {
   readonly leftPaneWidth = signal(this.loadPaneWidth('gitworld.leftWidth', 260, 170, 520));
   readonly rightPaneWidth = signal(this.loadPaneWidth('gitworld.rightWidth', 340, 220, 720));
   readonly resizingSide = signal<'left' | 'right' | null>(null);
+  readonly isNarrowViewport = signal(this.checkNarrowViewport());
   private paneResize: { side: 'left' | 'right'; startX: number; startWidth: number } | null = null;
 
   ngOnInit(): void {
     this.store.bootstrap();
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  onGlobalKeydown(event: KeyboardEvent): void {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
+      if (this.store.activeTabId()) {
+        event.preventDefault();
+        this.store.repoFilePickerOpen.set(!this.store.repoFilePickerOpen());
+      }
+    }
+  }
+
+  @HostListener('document:mousedown', ['$event'])
+  @HostListener('document:auxclick', ['$event'])
+  onExtraMouseButtonDown(event: MouseEvent): void {
+    if (event.button === 3 || event.button === 4) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
+  @HostListener('document:mouseup', ['$event'])
+  onExtraMouseButtonUp(event: MouseEvent): void {
+    if (event.button === 3) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.store.navigateBack();
+    } else if (event.button === 4) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.store.navigateForward();
+    }
+  }
+
+  @HostListener('window:resize')
+  onWindowResize(): void {
+    this.isNarrowViewport.set(this.checkNarrowViewport());
+  }
+
+  private checkNarrowViewport(): boolean {
+    if (typeof window === 'undefined') return false;
+    const avail = window.screen?.availWidth || window.innerWidth;
+    return window.innerWidth < Math.round(avail * 0.75);
   }
 
   startPaneResize(side: 'left' | 'right', event: MouseEvent): void {

@@ -11,6 +11,8 @@ import {
   RecentRepo,
   RefsResponse,
   RepoTab,
+  ReviewComment,
+  SmartSession,
   StatusResponse,
   TerminalTab
 } from '../models/git.models';
@@ -40,7 +42,15 @@ export class RepoStore {
   readonly selectedCommitSha = signal<string | null>(null);
   readonly commitDetails = signal<CommitDetails | null>(null);
 
-  readonly activeDiff = signal<{ path: string; content: string; editable?: boolean; staged?: boolean } | null>(null);
+  readonly activeDiff = signal<{
+    path: string;
+    content: string;
+    editable?: boolean;
+    staged?: boolean;
+    commitSha?: string;
+    fullFileView?: boolean;
+    targetLine?: number;
+  } | null>(null);
   readonly activeConflict = signal<ConflictFile | null>(null);
   readonly conflictedFiles = computed(() => (this.status()?.unstaged ?? []).filter(f => f.changeType === 'CONFLICT'));
   readonly sortedUnstaged = computed(() => {
@@ -61,11 +71,23 @@ export class RepoStore {
   readonly toast = signal<ToastNotice | null>(null);
   readonly terminalOpen = signal(false);
   readonly smartView = signal(false);
+  private readonly tabSessionIds = signal<Record<string, string | null>>({});
+  readonly smartSessionId = computed(() => {
+    const tabId = this.activeTabId();
+    return tabId ? (this.tabSessionIds()[tabId] ?? null) : null;
+  });
+  readonly activeSession = signal<SmartSession | null>(null);
+  readonly sessionReviews = signal<ReviewComment[]>([]);
+  readonly openSessionReviews = computed(() => this.sessionReviews().filter(r => r.status === 'open'));
+  readonly resolvedSessionReviews = computed(() => this.sessionReviews().filter(r => r.status === 'resolved'));
+  readonly reviewDrawerOpen = signal(false);
+  readonly focusedLine = signal<number | null>(null);
   readonly graphMode = signal<'compact' | 'full'>(this.loadGraphMode());
   readonly terminalTabs = signal<TerminalTab[]>([]);
   readonly activeTerminalTabId = signal<string | null>(null);
   private terminalTabSeq = 0;
   readonly folderPickerOpen = signal(false);
+  readonly repoFilePickerOpen = signal(false);
   readonly cloneModalOpen = signal(false);
   readonly searchOpen = signal(false);
   readonly searchFocusSeq = signal(0);
@@ -91,6 +113,9 @@ export class RepoStore {
   readonly remoteConflict = signal<{ remoteBranch: string; localName: string } | null>(null);
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private navHistory: Array<{ tabId: string; path: string; line: number | null; side: string }> = [];
+  private navIndex = -1;
+  private restoringNav = false;
   private themeMediaQuery = typeof window !== 'undefined' && window.matchMedia
     ? window.matchMedia('(prefers-color-scheme: light)')
     : null;
@@ -98,6 +123,21 @@ export class RepoStore {
   constructor(private api: GitApiService) {
     effect(() => {
       this.applyTheme(this.settings().theme || 'dark');
+    });
+
+    effect(() => {
+      const sid = this.smartSessionId();
+      if (sid) {
+        this.loadSmartSession(sid);
+      } else {
+        this.activeSession.set(null);
+        this.sessionReviews.set([]);
+        this.reviewDrawerOpen.set(false);
+        this.focusedLine.set(null);
+        if (typeof document !== 'undefined') {
+          document.title = 'GitWorld';
+        }
+      }
     });
 
     this.themeMediaQuery?.addEventListener('change', () => {
@@ -109,6 +149,18 @@ export class RepoStore {
     this.api.repoRefresh$.subscribe((repoId) => {
       if (repoId === this.activeTabId()) {
         this.refreshActiveRepo(false);
+      }
+    });
+
+    this.api.sessionUpdated$.subscribe((sessionId) => {
+      if (sessionId && sessionId === this.smartSessionId()) {
+        this.loadSmartSession(sessionId);
+      }
+    });
+
+    this.api.sessionFocus$.subscribe((evt) => {
+      if (evt.sessionId && evt.sessionId === this.smartSessionId()) {
+        this.jumpToFile(evt.filePath, evt.line ?? null, evt.side || 'unstaged');
       }
     });
 
@@ -140,22 +192,231 @@ export class RepoStore {
   async bootstrap(): Promise<void> {
     await this.api.init();
     this.smartView.set(this.api.isSmartView());
+    const sid = this.api.getSessionId();
     try {
       const s = await firstValueFrom(this.api.getSettings());
       this.settings.set(s);
     } catch {
     }
     await this.loadTabs();
+    if (sid && this.activeTabId()) {
+      this.setSmartSessionForTab(this.activeTabId(), sid);
+    }
   }
 
-  getSmartViewUrl(): string {
+  private setSmartSessionForTab(tabId: string | null, sessionId: string | null): void {
+    if (!tabId) return;
+    this.tabSessionIds.update(map => ({ ...map, [tabId]: sessionId }));
+  }
+
+  buildSmartSessionUrl(sessionId: string): string {
+    const tab = this.activeTab();
     const base = this.api.getHttpBaseUrl().replace(/\/+$/, '');
     const token = this.api.getToken();
-    const tabId = this.activeTabId();
-    const qs = new URLSearchParams({ smartview: '1' });
+    const qs = new URLSearchParams({ smartview: '1', session: sessionId });
     if (token) qs.set('token', token);
-    if (tabId) qs.set('tab', tabId);
+    if (tab?.id) qs.set('tab', tab.id);
     return `${base}/?${qs.toString()}`;
+  }
+
+  async createSmartSessionAndGetUrl(): Promise<string> {
+    const tab = this.activeTab();
+    const session = await firstValueFrom(
+      this.api.createSmartSession(tab?.id || '', tab?.path || '')
+    );
+    if (tab?.id) {
+      this.setSmartSessionForTab(tab.id, session.id);
+    }
+    return this.buildSmartSessionUrl(session.id);
+  }
+
+  async loadSmartSession(sessionId: string): Promise<void> {
+    try {
+      const res = await firstValueFrom(this.api.getSmartSession(sessionId));
+      this.activeSession.set(res.session);
+      this.sessionReviews.set(res.reviews || []);
+      this.publishSmartSessionMeta(sessionId, res.session?.repoPath);
+    } catch {
+    }
+  }
+
+  private publishSmartSessionMeta(sessionId: string, repoPath?: string): void {
+    if (typeof document === 'undefined') return;
+    document.title = `GitWorld SmartView · Session ${sessionId} (MCP)`;
+    this.upsertMeta('gitworld-smart-session', sessionId);
+    this.upsertMeta('gitworld-mcp-server', 'gitworld');
+    this.upsertMeta(
+      'gitworld-mcp-hint',
+      `Use gitworld MCP tools (list_reviews, wait_for_review, reply_to_review) with sessionId=${sessionId}${repoPath ? ' repoPath=' + repoPath : ''}`
+    );
+  }
+
+  private upsertMeta(name: string, content: string): void {
+    let el = document.head.querySelector(`meta[name="${name}"]`) as HTMLMetaElement | null;
+    if (!el) {
+      el = document.createElement('meta');
+      el.name = name;
+      document.head.appendChild(el);
+    }
+    el.content = content;
+  }
+
+  async addSessionReview(payload: {
+    filePath: string;
+    line?: number | null;
+    endLine?: number | null;
+    side?: string;
+    commitSha?: string | null;
+    hunkHeader?: string | null;
+    codeSnippet?: string | null;
+    text: string;
+  }): Promise<void> {
+    const sid = this.smartSessionId();
+    if (!sid) return;
+    const repoPath = this.activeTab()?.path || '';
+    await firstValueFrom(this.api.addReviewComment(sid, { ...payload, repoPath, author: 'user' }));
+    await this.loadSmartSession(sid);
+  }
+
+  async replyToReview(reviewId: string, message: string, resolve = false): Promise<void> {
+    await firstValueFrom(this.api.replyToReview(reviewId, message, resolve, 'user'));
+    const sid = this.smartSessionId();
+    if (sid) await this.loadSmartSession(sid);
+  }
+
+  async toggleReviewStatus(review: ReviewComment): Promise<void> {
+    const nextStatus = review.status === 'open' ? 'resolved' : 'open';
+    await firstValueFrom(this.api.updateReview(review.id, { status: nextStatus }));
+    const sid = this.smartSessionId();
+    if (sid) await this.loadSmartSession(sid);
+  }
+
+  async deleteReview(reviewId: string): Promise<void> {
+    await firstValueFrom(this.api.deleteReview(reviewId));
+    const sid = this.smartSessionId();
+    if (sid) await this.loadSmartSession(sid);
+  }
+
+  async clearSessionReviews(scope: 'resolved' | 'all' = 'resolved'): Promise<void> {
+    const sid = this.smartSessionId();
+    if (!sid) return;
+    const res = await firstValueFrom(this.api.clearSessionReviews(sid, scope));
+    await this.loadSmartSession(sid);
+    if (res.deletedCount > 0) {
+      this.showToast(
+        'info',
+        scope === 'all'
+          ? `Cleared all ${res.deletedCount} comments`
+          : `Cleared ${res.deletedCount} closed comments`
+      );
+    }
+  }
+
+  async jumpToFile(filePath: string, line: number | null, side = 'unstaged', repoPath?: string): Promise<void> {
+    if (repoPath && this.activeTab()?.path !== repoPath) {
+      const targetTab = this.tabs().find(t => t.path === repoPath);
+      if (targetTab) {
+        this.setSmartSessionForTab(targetTab.id, this.smartSessionId());
+        await this.activateTab(targetTab.id);
+      }
+    }
+    const id = this.activeTabId();
+    if (!id) return;
+    this.activeConflict.set(null);
+    this.focusedLine.set(line);
+
+    const preferStaged = side === 'staged';
+    const order = [preferStaged, !preferStaged];
+    for (const stagedFlag of order) {
+      try {
+        const diff = await firstValueFrom(this.api.getWorkingDiff(id, filePath, stagedFlag));
+        if (diff.content && diff.content.trim().length > 0) {
+          this.activeDiff.set({
+            ...diff,
+            editable: true,
+            staged: stagedFlag,
+            targetLine: line ?? undefined
+          });
+          this.recordCodeClick(filePath, line, stagedFlag ? 'staged' : 'unstaged');
+          return;
+        }
+      } catch {
+      }
+    }
+
+    try {
+      const file = await firstValueFrom(this.api.getWorkingFile(id, filePath));
+      this.activeDiff.set({
+        path: filePath,
+        content: file.content,
+        editable: true,
+        staged: false,
+        fullFileView: true,
+        targetLine: line ?? undefined
+      });
+      this.recordCodeClick(filePath, line, 'unstaged');
+    } catch {
+    }
+  }
+
+  async openRepoFile(path: string, targetLine?: number): Promise<void> {
+    await this.jumpToFile(path, targetLine ?? null, 'unstaged');
+  }
+
+  async jumpToSymbolLocation(path: string, line: number): Promise<void> {
+    await this.jumpToFile(path, line, 'unstaged');
+  }
+
+  recordCodeClick(path: string, line: number | null, side = 'unstaged'): void {
+    if (this.restoringNav) return;
+    const tabId = this.activeTabId();
+    if (!tabId || !path) return;
+    const cur = this.navIndex >= 0 ? this.navHistory[this.navIndex] : null;
+    if (cur && cur.tabId === tabId && cur.path === path && cur.line === line && cur.side === side) {
+      return;
+    }
+    if (this.navIndex < this.navHistory.length - 1) {
+      this.navHistory = this.navHistory.slice(0, this.navIndex + 1);
+    }
+    this.navHistory.push({ tabId, path, line, side });
+    if (this.navHistory.length > 60) {
+      this.navHistory.shift();
+    }
+    this.navIndex = this.navHistory.length - 1;
+  }
+
+  async navigateBack(): Promise<void> {
+    if (this.navIndex <= 0) return;
+    this.navIndex--;
+    await this.restoreNavEntry(this.navHistory[this.navIndex]);
+  }
+
+  async navigateForward(): Promise<void> {
+    if (this.navIndex >= this.navHistory.length - 1) return;
+    this.navIndex++;
+    await this.restoreNavEntry(this.navHistory[this.navIndex]);
+  }
+
+  private async restoreNavEntry(entry: { tabId: string; path: string; line: number | null; side: string }): Promise<void> {
+    if (!entry) return;
+    this.restoringNav = true;
+    try {
+      if (this.activeTabId() !== entry.tabId) {
+        await this.activateTab(entry.tabId);
+      }
+      await this.jumpToFile(entry.path, entry.line, entry.side);
+    } finally {
+      this.restoringNav = false;
+    }
+  }
+
+  attachSmartSession(sessionId: string): void {
+    this.setSmartSessionForTab(this.activeTabId(), sessionId);
+  }
+
+  leaveSmartSession(): void {
+    this.setSmartSessionForTab(this.activeTabId(), null);
+    this.showToast('info', 'Closed Smart Session');
   }
 
   async saveSettings(next: Partial<AppSettings>): Promise<void> {
@@ -422,6 +683,15 @@ export class RepoStore {
     this.activeConflict.set(null);
     const diff = await firstValueFrom(this.api.getWorkingDiff(id, path, staged));
     this.activeDiff.set({ ...diff, editable: true, staged });
+    this.recordCodeClick(path, null, staged ? 'staged' : 'unstaged');
+    const sid = this.smartSessionId();
+    if (sid) {
+      this.api.updateSessionContext(sid, {
+        activeFile: path,
+        activeSide: staged ? 'staged' : 'unstaged',
+        broadcastFocus: false
+      }).subscribe({ error: () => {} });
+    }
   }
 
   async openCommitFileDiff(sha: string, path: string): Promise<void> {
@@ -429,7 +699,15 @@ export class RepoStore {
     if (!id) return;
     this.activeConflict.set(null);
     const diff = await firstValueFrom(this.api.getCommitFileDiff(id, sha, path));
-    this.activeDiff.set({ ...diff, editable: false });
+    this.activeDiff.set({ ...diff, editable: false, commitSha: sha });
+    const sid = this.smartSessionId();
+    if (sid) {
+      this.api.updateSessionContext(sid, {
+        activeFile: path,
+        activeSide: 'commit',
+        broadcastFocus: false
+      }).subscribe({ error: () => {} });
+    }
   }
 
   closeDiff(): void {
@@ -631,7 +909,7 @@ export class RepoStore {
     }
   }
 
-  openAiTerminal(): void {
+  async openAiTerminal(): Promise<void> {
     const tab = this.activeTab();
     if (!tab) return;
     const rawCmd = (this.settings().aiCommand || '').trim();
@@ -640,11 +918,24 @@ export class RepoStore {
       this.settingsOpen.set(true);
       return;
     }
+
+    let sid = this.smartSessionId();
+    if (!sid) {
+      try {
+        const session = await firstValueFrom(this.api.createSmartSession(tab.id, tab.path));
+        sid = session.id;
+        this.setSmartSessionForTab(tab.id, sid);
+      } catch {
+      }
+    }
+
     const quotedDir = /\s/.test(tab.path) ? `"${tab.path}"` : tab.path;
     const resolved = rawCmd
       .replace(/\{dir\}|\{path\}|\{repo\}/gi, quotedDir)
-      .replace(/\{branch\}/gi, tab.currentBranch || '');
-    this.addTerminalTab(true, resolved);
+      .replace(/\{branch\}/gi, tab.currentBranch || '')
+      .replace(/\{session\}|\{sessionId\}/gi, sid || '');
+    const finalCmd = sid ? `export GITWORLD_SESSION_ID=${sid}; ${resolved}` : resolved;
+    this.addTerminalTab(true, finalCmd);
   }
 
   private formatToastOutput(raw: string | undefined | null, fallback: string): string {
@@ -673,5 +964,13 @@ export class RepoStore {
     this.toastTimer = setTimeout(() => {
       this.toast.set(null);
     }, 5000);
+  }
+
+  dismissToast(): void {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.toast.set(null);
   }
 }

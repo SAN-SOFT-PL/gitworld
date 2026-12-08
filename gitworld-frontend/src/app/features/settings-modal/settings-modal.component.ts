@@ -158,13 +158,13 @@ import { RepoStore } from '../../core/state/repo.store';
                 class="text-input"
                 [ngModel]="aiCommand()"
                 (ngModelChange)="aiCommand.set($event)"
-                placeholder="e.g. codex -C {dir}, claude, or agy {dir}"
+                placeholder="e.g. codex -C {dir}, claude --append-system-prompt 'Session {session}', or agy {dir}"
               />
               <div class="preset-row">
                 <span class="preset-label">Presets:</span>
-                @for (preset of aiPresets; track preset) {
-                  <button type="button" class="preset-chip" (click)="aiCommand.set(preset)">
-                    {{ preset }}
+                @for (preset of aiPresets; track preset.label) {
+                  <button type="button" class="preset-chip" (click)="aiCommand.set(preset.cmd)" [title]="preset.cmd">
+                    {{ preset.label }}
                   </button>
                 }
               </div>
@@ -197,6 +197,29 @@ import { RepoStore } from '../../core/state/repo.store';
                   (click)="selectTheme('system')"
                 >
                   Auto (System)
+                </button>
+              </div>
+            </div>
+
+            <!-- GRAPH LAYOUT -->
+            <div class="field-group">
+              <label class="field-label">Commit Graph Layout</label>
+              <div class="theme-segmented">
+                <button
+                  type="button"
+                  class="theme-opt"
+                  [class.active]="store.graphMode() === 'compact'"
+                  (click)="store.setGraphMode('compact')"
+                >
+                  Compact
+                </button>
+                <button
+                  type="button"
+                  class="theme-opt"
+                  [class.active]="store.graphMode() === 'full'"
+                  (click)="store.setGraphMode('full')"
+                >
+                  Full
                 </button>
               </div>
             </div>
@@ -587,7 +610,23 @@ export class SettingsModalComponent implements OnDestroy {
   readonly defaultPullMode = signal('ff-possible');
   readonly theme = signal<'dark' | 'light' | 'system'>('dark');
   readonly aiCommand = signal('');
-  readonly aiPresets = ['codex', 'codex -C {dir}', 'claude', 'agy', 'agy {dir}'];
+  readonly aiPresets = [
+    {
+      label: 'Claude (Smart Session)',
+      cmd: 'claude --append-system-prompt "GitWorld MCP Smart Session ID: {session} (repo: {dir})"'
+    },
+    {
+      label: 'Codex (Smart Session)',
+      cmd: 'codex -C {dir} "GitWorld MCP Smart Session ID: {session}"'
+    },
+    {
+      label: 'Antigravity (Smart Session)',
+      cmd: 'agy -i "GitWorld MCP Smart Session ID: {session} (repo: {dir})"'
+    },
+    { label: 'claude', cmd: 'claude' },
+    { label: 'codex -C {dir}', cmd: 'codex -C {dir}' },
+    { label: 'agy', cmd: 'agy' }
+  ];
   readonly newProfileLabel = signal('');
   readonly oauthPending = signal(false);
   readonly oauthError = signal<string | null>(null);

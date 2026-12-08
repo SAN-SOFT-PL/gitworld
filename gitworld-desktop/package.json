@@ -36,6 +36,14 @@
         "to": "jre"
       },
       {
+        "from": "../gitworld-mcp",
+        "to": "mcp",
+        "filter": [
+          "**/*",
+          "!node_modules/**"
+        ]
+      },
+      {
         "from": "../LICENSE",
         "to": "LICENSE"
       }

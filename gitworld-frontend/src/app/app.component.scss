@@ -211,10 +211,13 @@
   position: fixed;
   bottom: 34px;
   left: 18px;
-  max-width: 440px;
+  max-width: 460px;
   max-height: 160px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
   overflow-y: auto;
-  padding: 10px 14px;
+  padding: 10px 12px 10px 14px;
   border-radius: 10px;
   font-size: 12px;
   line-height: 1.45;
@@ -226,6 +229,26 @@
   white-space: pre-wrap;
   word-break: break-word;
   opacity: 1;
+}
+
+.toast-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--text-muted);
+}
+
+.toast-close:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .toast.success {

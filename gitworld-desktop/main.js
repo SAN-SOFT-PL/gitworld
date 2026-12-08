@@ -28,6 +28,20 @@ function findBackendJar() {
   return null;
 }
 
+function findMcpScript() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'mcp', 'index.mjs'),
+    path.join(__dirname, 'resources', 'mcp', 'index.mjs'),
+    path.join(__dirname, '..', 'gitworld-mcp', 'index.mjs')
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return p;
+    }
+  }
+  return '';
+}
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const net = require('net');
@@ -101,14 +115,20 @@ async function startBackend() {
   }
   backendPort = await getFreePort();
   const javaBin = findJavaBin();
+  const mcpScript = findMcpScript();
 
-  let startupError = '';
-  backendProcess = spawn(javaBin, [
+  const javaArgs = [
     '-jar', jarPath,
     `--server.port=${backendPort}`,
     '--server.address=127.0.0.1',
     `--gitworld.auth.token=${appToken}`
-  ], {
+  ];
+  if (mcpScript) {
+    javaArgs.push(`--gitworld.mcp.path=${mcpScript}`);
+  }
+
+  let startupError = '';
+  backendProcess = spawn(javaBin, javaArgs, {
     stdio: ['ignore', 'pipe', 'pipe']
   });
 

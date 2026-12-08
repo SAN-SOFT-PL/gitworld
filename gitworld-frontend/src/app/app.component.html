@@ -4,19 +4,17 @@
 
   @if (store.activeTabId()) {
     <div class="workspace-body">
-      @if (!store.smartView()) {
-        <aside
-          class="left-pane"
-          [class.collapsed]="!!store.activeDiff() || !!store.activeConflict()"
-          [class.resizing]="resizingSide() === 'left'"
-          [style.width.px]="(store.activeDiff() || store.activeConflict()) ? 0 : leftPaneWidth()"
-        >
-          <app-left-sidebar />
-          @if (!store.activeDiff() && !store.activeConflict()) {
-            <div class="pane-resizer pane-resizer-left" (mousedown)="startPaneResize('left', $event)" title="Drag to resize left panel"></div>
-          }
-        </aside>
-      }
+      <aside
+        class="left-pane"
+        [class.collapsed]="isNarrowViewport() || !!store.activeDiff() || !!store.activeConflict()"
+        [class.resizing]="resizingSide() === 'left'"
+        [style.width.px]="(isNarrowViewport() || store.activeDiff() || store.activeConflict()) ? 0 : leftPaneWidth()"
+      >
+        <app-left-sidebar />
+        @if (!isNarrowViewport() && !store.activeDiff() && !store.activeConflict()) {
+          <div class="pane-resizer pane-resizer-left" (mousedown)="startPaneResize('left', $event)" title="Drag to resize left panel"></div>
+        }
+      </aside>
 
       <main class="center-pane">
         @if (store.activeConflict()) {
@@ -83,14 +81,25 @@
     <app-folder-picker-modal />
   }
 
+  @if (store.repoFilePickerOpen()) {
+    <app-repo-file-picker />
+  }
+
   <app-prompt-modal />
   <app-remote-conflict-modal />
   <app-settings-modal />
   <app-clone-modal />
 
+  @if (store.reviewDrawerOpen() && store.smartSessionId()) {
+    <app-review-drawer />
+  }
+
   @if (store.toast(); as t) {
     <div class="toast" [class]="t.type">
-      {{ t.text }}
+      <span class="toast-text">{{ t.text }}</span>
+      <button type="button" class="toast-close" (click)="store.dismissToast()" title="Close">
+        <lucide-icon name="x" [size]="12"></lucide-icon>
+      </button>
     </div>
   }
 </div>

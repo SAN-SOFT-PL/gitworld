@@ -1,0 +1,13 @@
+{
+  "name": "gitworld-mcp",
+  "version": "1.0.0",
+  "description": "MCP stdio server for GitWorld Smart Sessions and inline code review",
+  "type": "module",
+  "main": "index.mjs",
+  "bin": {
+    "gitworld-mcp": "./index.mjs"
+  },
+  "scripts": {
+    "start": "node index.mjs"
+  }
+}

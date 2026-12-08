@@ -82,8 +82,31 @@ public class RepoController {
     public record SaveFileRequest(String path, String content, Boolean deleteFile) {}
 
     @GetMapping("/file")
-    public java.util.Map<String, String> readWorkingFile(@PathVariable String repoId, @RequestParam String path) throws Exception {
-        return java.util.Map.of("path", path, "content", gitService.readWorkingFile(repoId, path));
+    public java.util.Map<String, String> readWorkingFile(
+            @PathVariable String repoId,
+            @RequestParam String path,
+            @RequestParam(required = false) String sha
+    ) throws Exception {
+        String content = (sha != null && !sha.isBlank())
+                ? gitService.readCommitFile(repoId, sha.trim(), path)
+                : gitService.readWorkingFile(repoId, path);
+        return java.util.Map.of("path", path, "content", content);
+    }
+
+    @GetMapping("/symbols")
+    public java.util.List<GitRepositoryService.SymbolMatch> searchSymbols(
+            @PathVariable String repoId,
+            @RequestParam String q
+    ) throws Exception {
+        return gitService.searchSymbol(repoId, q);
+    }
+
+    @GetMapping("/files")
+    public java.util.List<String> listFiles(
+            @PathVariable String repoId,
+            @RequestParam(required = false, defaultValue = "") String q
+    ) throws Exception {
+        return gitService.listRepoFiles(repoId, q);
     }
 
     @PutMapping("/file")

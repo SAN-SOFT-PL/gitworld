@@ -738,6 +738,95 @@ public class GitRepositoryService {
         return Files.readString(target, StandardCharsets.UTF_8);
     }
 
+    public String readCommitFile(String repoId, String sha, String relativePath) throws IOException {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = cli.run(repoDir, "show", sha + ":" + relativePath);
+        if (!res.success()) {
+            throw new IllegalArgumentException("File does not exist in commit " + sha + ": " + relativePath);
+        }
+        return res.stdout();
+    }
+
+    public record SymbolMatch(String path, int line, String kind, String preview) {}
+
+    public List<String> listRepoFiles(String repoId, String query) throws IOException {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = cli.run(repoDir, "ls-files");
+        if (!res.success() || res.stdout() == null || res.stdout().isBlank()) {
+            return List.of();
+        }
+        String q = query == null ? "" : query.trim().toLowerCase();
+        String[] lines = res.stdout().split("\\r?\\n");
+        List<String> matches = new ArrayList<>();
+        for (String line : lines) {
+            if (line.isBlank()) continue;
+            if (q.isEmpty() || line.toLowerCase().contains(q)) {
+                matches.add(line);
+                if (matches.size() >= 100) break;
+            }
+        }
+        return matches;
+    }
+
+    public List<SymbolMatch> searchSymbol(String repoId, String query) throws IOException {
+        String q = query == null ? "" : query.trim();
+        if (q.length() < 2 || q.length() > 120) {
+            return List.of();
+        }
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult grepRes = cli.run(repoDir, "grep", "-n", "-I", "-F", "-w", "--", q);
+
+        String qQuoted = java.util.regex.Pattern.quote(q);
+        java.util.regex.Pattern defPattern = java.util.regex.Pattern.compile(
+                "(?:^|\\s)(?:export\\s+(?:default\\s+)?)?(?:public\\s+|private\\s+|protected\\s+|static\\s+|readonly\\s+|abstract\\s+|final\\s+|async\\s+)*(?:class|interface|enum|record|type|struct|trait|def|function|fun|const|let|var)\\s+"
+                        + qQuoted + "\\b|\\b" + qQuoted + "\\s*\\([^)]*\\)\\s*(?::\\s*[^{=;]+)?\\{",
+                java.util.regex.Pattern.CASE_INSENSITIVE
+        );
+        String qNorm = q.toLowerCase().replaceAll("[-_]", "");
+
+        record ScoredMatch(SymbolMatch match, int score) {}
+        List<ScoredMatch> scored = new ArrayList<>();
+
+        if (grepRes.stdout() != null && !grepRes.stdout().isBlank()) {
+            String[] lines = grepRes.stdout().split("\\r?\\n");
+            for (String raw : lines) {
+                int firstColon = raw.indexOf(':');
+                if (firstColon <= 0) continue;
+                int secondColon = raw.indexOf(':', firstColon + 1);
+                if (secondColon <= firstColon + 1) continue;
+                String filePath = raw.substring(0, firstColon);
+                int lineNum;
+                try {
+                    lineNum = Integer.parseInt(raw.substring(firstColon + 1, secondColon));
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                String preview = raw.substring(secondColon + 1).trim();
+                if (preview.length() > 160) {
+                    preview = preview.substring(0, 157) + "...";
+                }
+                boolean isDef = defPattern.matcher(preview).find();
+                String fileBase = filePath.contains("/") ? filePath.substring(filePath.lastIndexOf('/') + 1) : filePath;
+                int dot = fileBase.indexOf('.');
+                String baseNoExt = (dot > 0 ? fileBase.substring(0, dot) : fileBase).toLowerCase().replaceAll("[-_]", "");
+                boolean isFileNameMatch = baseNoExt.equals(qNorm);
+
+                String kind = isDef ? "definition" : (isFileNameMatch ? "file" : "usage");
+                int score = isDef ? 100 : (isFileNameMatch ? 60 : (preview.startsWith("import ") ? 5 : 20));
+                scored.add(new ScoredMatch(new SymbolMatch(filePath, lineNum, kind, preview), score));
+                if (scored.size() >= 300) break;
+            }
+        }
+
+        return scored.stream()
+                .sorted(java.util.Comparator.<ScoredMatch>comparingInt(ScoredMatch::score).reversed()
+                        .thenComparing(m -> m.match().path())
+                        .thenComparingInt(m -> m.match().line()))
+                .limit(25)
+                .map(ScoredMatch::match)
+                .toList();
+    }
+
     public void writeWorkingFile(String repoId, String relativePath, String content) throws IOException {
         Path target = resolveSafeWorkingFile(repoId, relativePath);
         if (target.getParent() != null) {
