@@ -169,6 +169,7 @@ export interface AppSettings {
   githubConnected: boolean;
   aiCommand?: string;
   theme?: 'dark' | 'light' | 'system';
+  graphMode?: 'compact' | 'full';
 }
 
 export interface TerminalTab {
@@ -185,6 +186,16 @@ export interface CommitSearchHit {
   message: string;
   authorName: string;
   timestamp: number;
+}
+
+export interface BlameLine {
+  line: number;
+  sha: string;
+  shortSha: string;
+  author: string;
+  authorEmail: string;
+  authorTime: number;
+  summary: string;
 }
 
 export interface CommitSearchResponse {

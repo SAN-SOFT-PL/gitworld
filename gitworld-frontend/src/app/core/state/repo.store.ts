@@ -50,6 +50,7 @@ export class RepoStore {
     commitSha?: string;
     fullFileView?: boolean;
     targetLine?: number;
+    openBlame?: boolean;
   } | null>(null);
   readonly activeConflict = signal<ConflictFile | null>(null);
   readonly conflictedFiles = computed(() => (this.status()?.unstaged ?? []).filter(f => f.changeType === 'CONFLICT'));
@@ -105,7 +106,8 @@ export class RepoStore {
     githubUser: '',
     githubConnected: false,
     aiCommand: '',
-    theme: 'dark'
+    theme: 'dark',
+    graphMode: 'compact'
   });
   readonly activeProfile = computed(() => {
     const s = this.settings();
@@ -198,6 +200,9 @@ export class RepoStore {
     try {
       const s = await firstValueFrom(this.api.getSettings());
       this.settings.set(s);
+      if (s.graphMode === 'full' || s.graphMode === 'compact') {
+        this.graphMode.set(s.graphMode);
+      }
     } catch {
     }
     await this.loadTabs();
@@ -424,6 +429,9 @@ export class RepoStore {
   async saveSettings(next: Partial<AppSettings>): Promise<void> {
     const saved = await firstValueFrom(this.api.updateSettings(next));
     this.settings.set(saved);
+    if (saved.graphMode === 'full' || saved.graphMode === 'compact') {
+      this.graphMode.set(saved.graphMode);
+    }
     this.settingsOpen.set(false);
     this.showToast('success', 'Settings saved');
   }
@@ -573,6 +581,11 @@ export class RepoStore {
     this.graphMode.set(mode);
     try {
       localStorage.setItem('gitworld.graphMode', mode);
+    } catch {
+    }
+    try {
+      const saved = await firstValueFrom(this.api.updateSettings({ graphMode: mode }));
+      this.settings.set(saved);
     } catch {
     }
     await this.refreshActiveRepo(false);
@@ -779,7 +792,25 @@ export class RepoStore {
   }
 
   async abortMerge(): Promise<void> {
-    const res = await this.runGitAction('Abort merge', id => firstValueFrom(this.api.abortMerge(id)));
+    const op = this.status()?.inProgressOp;
+    const label =
+      op === 'REBASE' ? 'Abort rebase' :
+      op === 'CHERRY_PICK' ? 'Abort cherry-pick' :
+      op === 'REVERT' ? 'Abort revert' : 'Abort merge';
+    const res = await this.runGitAction(label, id => firstValueFrom(this.api.abortMerge(id)));
+    if (res?.success) {
+      this.activeConflict.set(null);
+      this.activeDiff.set(null);
+    }
+  }
+
+  async continueOperation(): Promise<void> {
+    const op = this.status()?.inProgressOp;
+    const label =
+      op === 'REBASE' ? 'Continue rebase' :
+      op === 'CHERRY_PICK' ? 'Continue cherry-pick' :
+      op === 'REVERT' ? 'Continue revert' : 'Continue merge';
+    const res = await this.runGitAction(label, id => firstValueFrom(this.api.continueOperation(id)));
     if (res?.success) {
       this.activeConflict.set(null);
     }
@@ -962,6 +993,22 @@ export class RepoStore {
     }
     const result = head.join('\n');
     return result.length > 280 ? result.slice(0, 277) + '...' : result;
+  }
+
+  async addToGitignore(pattern: string): Promise<void> {
+    const id = this.activeTabId();
+    if (!id || !pattern.trim()) return;
+    try {
+      const res = await firstValueFrom(this.api.addToGitignore(id, pattern));
+      await this.refreshActiveRepo(false);
+      if (res.added) {
+        this.showToast('success', `Added "${res.pattern}" to .gitignore`);
+      } else {
+        this.showToast('info', `"${res.pattern}" is already in .gitignore`);
+      }
+    } catch (e: any) {
+      this.showToast('error', e?.error?.message || e?.message || 'Failed to update .gitignore');
+    }
   }
 
   showToast(type: ToastNotice['type'], text: string): void {

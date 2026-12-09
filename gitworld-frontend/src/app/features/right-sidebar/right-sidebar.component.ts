@@ -1,4 +1,4 @@
-import { Component, HostListener, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
@@ -11,8 +11,36 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
   selector: 'app-right-sidebar',
   standalone: true,
   imports: [CommonModule, FormsModule, LucideAngularModule, AuthorAvatarComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="right-sidebar">
+      @if (store.status()?.inProgressOp || store.conflictedFiles().length > 0) {
+        <div class="op-banner">
+          <span class="op-banner-text">
+            {{ store.status()?.inProgressOp || 'CONFLICT' }} in progress
+          </span>
+          <div class="op-banner-actions">
+            @if (store.status()?.inProgressOp === 'REBASE' && store.conflictedFiles().length === 0) {
+              <button
+                type="button"
+                class="continue-op-btn"
+                (click)="store.continueOperation()"
+                title="Continue rebase"
+              >
+                Continue
+              </button>
+            }
+            <button
+              type="button"
+              class="abort-btn"
+              (click)="store.abortMerge()"
+              [title]="abortLabel()"
+            >
+              {{ abortLabel() }}
+            </button>
+          </div>
+        </div>
+      }
       @if (store.selectedMode() === 'WIP') {
         <div class="panel-header">
           <span class="panel-title">Working Changes ({{ store.wipCount() }})</span>
@@ -278,12 +306,27 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
             } @else {
               <button class="ctx-item" (click)="menuStage(fm.file.path)">Stage</button>
               <button class="ctx-item danger" (click)="menuDiscard(fm.file.path)">Discard changes</button>
+              <button class="ctx-item" (click)="menuIgnore(fm.file.path)">Ignore file (.gitignore)</button>
+              @if (dirPart(fm.file.path)) {
+                <button class="ctx-item" (click)="menuIgnore(dirPart(fm.file.path))">Ignore folder ({{ dirPart(fm.file.path) }})</button>
+              }
+              @if (extPattern(fm.file.path); as extPat) {
+                <button class="ctx-item" (click)="menuIgnore(extPat)">Ignore {{ extPat }}</button>
+              }
             }
             <div class="ctx-sep"></div>
           } @else if (fm.section === 'staged') {
             <button class="ctx-item" (click)="menuUnstage(fm.file.path)">Unstage</button>
+            <button class="ctx-item" (click)="menuIgnore(fm.file.path)">Ignore file (.gitignore)</button>
+            @if (dirPart(fm.file.path)) {
+              <button class="ctx-item" (click)="menuIgnore(dirPart(fm.file.path))">Ignore folder ({{ dirPart(fm.file.path) }})</button>
+            }
+            @if (extPattern(fm.file.path); as extPat) {
+              <button class="ctx-item" (click)="menuIgnore(extPat)">Ignore {{ extPat }}</button>
+            }
             <div class="ctx-sep"></div>
           }
+          <button class="ctx-item" (click)="menuBlame(fm)">Blame</button>
           <button class="ctx-item" (click)="menuOpenInDefault(fm.file.path)">Open file in default program</button>
           <button class="ctx-item" (click)="menuShowInFolder(fm.file.path)">Show in folder</button>
           <div class="ctx-sep"></div>
@@ -301,6 +344,40 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       background: var(--bg-panel);
       border-left: 1px solid var(--border-color);
       overflow: hidden;
+    }
+    .op-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      background: rgba(210, 153, 34, 0.14);
+      border-bottom: 1px solid rgba(210, 153, 34, 0.4);
+      flex-shrink: 0;
+    }
+    .op-banner-text {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-orange);
+      letter-spacing: 0.03em;
+    }
+    .op-banner-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .continue-op-btn {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background: rgba(63, 185, 80, 0.22);
+      color: var(--accent);
+      border: 1px solid rgba(63, 185, 80, 0.45);
+    }
+    .continue-op-btn:hover {
+      background: rgba(63, 185, 80, 0.34);
     }
     .panel-header {
       display: flex;
@@ -334,6 +411,15 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     }
     .abort-btn:hover {
       background: rgba(248, 81, 73, 0.32);
+    }
+    :host-context([data-theme='light']) .abort-btn {
+      background: rgba(207, 34, 46, 0.12);
+      border: 1px solid rgba(207, 34, 46, 0.45);
+      color: #cf222e;
+    }
+    :host-context([data-theme='light']) .abort-btn:hover {
+      background: rgba(207, 34, 46, 0.22);
+      color: #a40e26;
     }
     .discard-all-btn:not(:disabled):hover {
       background: rgba(248, 81, 73, 0.22);
@@ -900,6 +986,34 @@ export class RightSidebarComponent {
   menuAbortMerge(): void {
     this.closeFileMenu();
     this.store.abortMerge();
+  }
+
+  extPattern(path: string): string | null {
+    const name = this.fileNamePart(path);
+    const dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot >= name.length - 1) return null;
+    return `*${name.slice(dot)}`;
+  }
+
+  async menuIgnore(pattern: string): Promise<void> {
+    this.closeFileMenu();
+    await this.store.addToGitignore(pattern);
+  }
+
+  async menuBlame(fm: { section: 'unstaged' | 'staged' | 'commit'; file: { path: string } }): Promise<void> {
+    this.closeFileMenu();
+    if (fm.section === 'commit') {
+      const sha = this.store.commitDetails()?.sha;
+      if (sha) {
+        await this.store.openCommitFileDiff(sha, fm.file.path);
+      }
+    } else {
+      await this.store.openWorkingDiff(fm.file.path, fm.section === 'staged');
+    }
+    const cur = this.store.activeDiff();
+    if (cur && cur.path === fm.file.path) {
+      this.store.activeDiff.set({ ...cur, openBlame: true });
+    }
   }
 
   async menuOpenInDefault(relPath: string): Promise<void> {

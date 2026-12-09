@@ -77,7 +77,7 @@ public class TerminalWebSocketHandler extends TextWebSocketHandler {
 
     private void pumpOutput(WebSocketSession session, PtyProcess pty) {
         try (InputStream in = pty.getInputStream()) {
-            byte[] buf = new byte[4096];
+            byte[] buf = new byte[32768];
             int read;
             while (session.isOpen() && (read = in.read(buf)) != -1) {
                 String text = new String(buf, 0, read, StandardCharsets.UTF_8);

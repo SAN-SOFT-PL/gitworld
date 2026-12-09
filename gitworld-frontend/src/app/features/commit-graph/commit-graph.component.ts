@@ -1,6 +1,7 @@
-import { Component, ElementRef, HostListener, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, NgZone, OnDestroy, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { CdkVirtualScrollViewport, ScrollingModule } from '@angular/cdk/scrolling';
 import { firstValueFrom } from 'rxjs';
 import { LucideAngularModule } from 'lucide-angular';
 import { GitApiService } from '../../core/services/git-api.service';
@@ -8,11 +9,13 @@ import { PromptDialogService } from '../../core/services/prompt-dialog.service';
 import { RepoStore } from '../../core/state/repo.store';
 import { CommitNode, CommitSearchHit, RefBadge } from '../../core/models/git.models';
 import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.component';
+import { getBranchBadgeColors, isMainBranchName } from '../../core/utils/branch-colors';
 
 @Component({
   selector: 'app-commit-graph',
   standalone: true,
-  imports: [CommonModule, FormsModule, LucideAngularModule, AuthorAvatarComponent],
+  imports: [CommonModule, FormsModule, ScrollingModule, LucideAngularModule, AuthorAvatarComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="graph-container">
       @if (store.searchOpen()) {
@@ -96,66 +99,66 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
         }
       </div>
 
-      <div class="graph-scroll">
-        <!-- WIP ROW -->
-        @if (store.wipCount() > 0 || store.status()?.inProgressOp) {
-          <div
-            class="commit-row wip-row"
-            [class.conflict-wip]="store.conflictedFiles().length > 0 || !!store.status()?.inProgressOp"
-            [class.selected]="store.selectedMode() === 'WIP'"
-            (click)="store.selectWip()"
-          >
-            @if (visibleCols().branch) {
-              <div class="refs-cell" [style.width.px]="branchColWidth()">
-                <span class="wip-badge">{{ store.conflictedFiles().length > 0 ? 'CONFLICT' : (store.status()?.inProgressOp || 'WIP') }}</span>
-              </div>
-            }
-            @if (visibleCols().graph) {
-              <div class="lane-cell" [style.width.px]="effectiveGraphWidth()">
-                <svg [attr.width]="effectiveGraphWidth()" height="32">
-                  <circle cx="16" cy="16" r="5" fill="none" stroke="#d29922" stroke-width="2" stroke-dasharray="2,2" />
-                </svg>
-              </div>
-            }
-            @if (visibleCols().message) {
-              <div class="msg-cell">
-                @if (store.conflictedFiles().length > 0) {
-                  <span class="wip-text conflict-text">
-                    ▲ {{ store.conflictedFiles().length }} file conflict{{ store.conflictedFiles().length === 1 ? '' : 's' }} found — click a file in Working Changes to resolve
-                  </span>
-                } @else if (store.status()?.inProgressOp) {
-                  <span class="wip-text conflict-text">
-                    ▲ {{ store.status()?.inProgressOp }} in progress — commit changes or Abort Merge in Working Changes
-                  </span>
-                } @else {
-                  <span class="wip-summary">
-                    <span class="wip-gold-chip">WIP</span>
-                    @for (stat of wipBreakdown(); track stat.key) {
-                      <span class="wip-stat" [title]="stat.count + ' ' + stat.label">
-                        <span class="wip-stat-badge" [class]="stat.key">{{ stat.short }}</span>
-                        <span class="wip-stat-count">{{ stat.count }}</span>
-                      </span>
-                    }
-                  </span>
-                }
-              </div>
-            }
-            @if (visibleCols().author) {
-              <div class="author-cell" [style.width.px]="authorColWidth()">Working Tree</div>
-            }
-            @if (visibleCols().date) {
-              <div class="date-cell" [style.width.px]="dateColWidth()">Now</div>
-            }
-            @if (visibleCols().sha) {
-              <div class="sha-cell" [style.width.px]="shaColWidth()">-------</div>
-            }
-          </div>
-        }
+      <!-- WIP ROW -->
+      @if (store.wipCount() > 0 || store.status()?.inProgressOp) {
+        <div
+          class="commit-row wip-row"
+          [class.conflict-wip]="store.conflictedFiles().length > 0 || !!store.status()?.inProgressOp"
+          [class.selected]="store.selectedMode() === 'WIP'"
+          (click)="store.selectWip()"
+        >
+          @if (visibleCols().branch) {
+            <div class="refs-cell" [style.width.px]="branchColWidth()">
+              <span class="wip-badge">{{ store.conflictedFiles().length > 0 ? 'CONFLICT' : (store.status()?.inProgressOp || 'WIP') }}</span>
+            </div>
+          }
+          @if (visibleCols().graph) {
+            <div class="lane-cell" [style.width.px]="effectiveGraphWidth()">
+              <svg [attr.width]="effectiveGraphWidth()" height="32">
+                <circle cx="16" cy="16" r="5" fill="none" stroke="#d29922" stroke-width="2" stroke-dasharray="2,2" />
+              </svg>
+            </div>
+          }
+          @if (visibleCols().message) {
+            <div class="msg-cell">
+              @if (store.conflictedFiles().length > 0) {
+                <span class="wip-text conflict-text">
+                  ▲ {{ store.conflictedFiles().length }} file conflict{{ store.conflictedFiles().length === 1 ? '' : 's' }} found — click a file in Working Changes to resolve
+                </span>
+              } @else if (store.status()?.inProgressOp) {
+                <span class="wip-text conflict-text">
+                  ▲ {{ store.status()?.inProgressOp }} in progress — commit changes or Abort Merge in Working Changes
+                </span>
+              } @else {
+                <span class="wip-summary">
+                  <span class="wip-gold-chip">WIP</span>
+                  @for (stat of wipBreakdown(); track stat.key) {
+                    <span class="wip-stat" [title]="stat.count + ' ' + stat.label">
+                      <span class="wip-stat-badge" [class]="stat.key">{{ stat.short }}</span>
+                      <span class="wip-stat-count">{{ stat.count }}</span>
+                    </span>
+                  }
+                </span>
+              }
+            </div>
+          }
+          @if (visibleCols().author) {
+            <div class="author-cell" [style.width.px]="authorColWidth()">Working Tree</div>
+          }
+          @if (visibleCols().date) {
+            <div class="date-cell" [style.width.px]="dateColWidth()">Now</div>
+          }
+          @if (visibleCols().sha) {
+            <div class="sha-cell" [style.width.px]="shaColWidth()">-------</div>
+          }
+        </div>
+      }
 
+      <cdk-virtual-scroll-viewport itemSize="32" minBufferPx="320" maxBufferPx="640" class="graph-scroll">
         <!-- COMMIT ROWS -->
-        @for (c of store.commits(); track c.sha) {
-          <div
-            class="commit-row"
+        <div
+          *cdkVirtualFor="let c of store.commits(); trackBy: trackBySha"
+          class="commit-row"
             [attr.data-sha]="c.sha"
             [class.selected]="store.selectedMode() === 'COMMIT' && store.selectedCommitSha() === c.sha"
             [class.head-row]="c.sha === store.headSha()"
@@ -184,6 +187,8 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
                       [class.local-badge]="ref.type === 'LOCAL_BRANCH'"
                       [class.remote-badge]="ref.type === 'REMOTE_BRANCH'"
                       [class.tag-badge]="ref.type === 'TAG'"
+                      [class.main-branch-badge]="isMainRef(ref)"
+                      [ngStyle]="refChipStyle(ref)"
                       (click)="onRefBadgeClick($event, c)"
                       (contextmenu)="openChipMenu($event, c, ref)"
                       (dblclick)="onRefBadgeDblClick($event, ref)"
@@ -296,14 +301,13 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
               <div class="sha-cell" [style.width.px]="shaColWidth()">{{ c.shortSha }}</div>
             }
           </div>
-        }
+      </cdk-virtual-scroll-viewport>
 
-        @if (store.hasMoreCommits()) {
-          <div class="load-more-wrap">
-            <button class="load-more-btn" (click)="store.loadMoreCommits()">Load older commits...</button>
-          </div>
-        }
-      </div>
+      @if (store.hasMoreCommits()) {
+        <div class="load-more-wrap">
+          <button class="load-more-btn" (click)="store.loadMoreCommits()">Load older commits...</button>
+        </div>
+      }
 
       @if (contextMenu(); as cm) {
         <div
@@ -417,6 +421,8 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
               [class.local-badge]="ref.type === 'LOCAL_BRANCH'"
               [class.remote-badge]="ref.type === 'REMOTE_BRANCH'"
               [class.tag-badge]="ref.type === 'TAG'"
+              [class.main-branch-badge]="isMainRef(ref)"
+              [ngStyle]="refChipStyle(ref)"
               (click)="onRefBadgeClick($event, hr.commit)"
               (contextmenu)="openChipMenu($event, hr.commit, ref)"
               (dblclick)="onRefBadgeDblClick($event, ref)"
@@ -589,16 +595,28 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       flex: 1;
       overflow-y: auto;
       overflow-x: hidden;
+      contain: layout style;
+    }
+    :host ::ng-deep .graph-scroll .cdk-virtual-scroll-content-wrapper {
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
     }
     .commit-row {
       display: flex;
       align-items: center;
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow: hidden;
       height: 32px;
       padding: 0 12px;
       gap: 8px;
       cursor: pointer;
       border-bottom: 1px solid rgba(255, 255, 255, 0.025);
-      transition: background 0.1s;
+      contain: layout style;
+      content-visibility: auto;
+      contain-intrinsic-size: 32px;
     }
     .commit-row:hover {
       background: var(--bg-hover);
@@ -614,34 +632,10 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       background: rgba(63, 185, 80, 0.16);
     }
     .head-pulse-ring {
-      transform-box: fill-box;
-      transform-origin: center;
-      animation: head-gold-pulse 2.2s ease-out infinite;
+      opacity: 0.7;
     }
     .head-dot {
-      animation: head-gold-glow 2.2s ease-in-out infinite;
-    }
-    @keyframes head-gold-pulse {
-      0% {
-        transform: scale(0.76);
-        opacity: 0.92;
-      }
-      75% {
-        transform: scale(1.48);
-        opacity: 0;
-      }
-      100% {
-        transform: scale(1.48);
-        opacity: 0;
-      }
-    }
-    @keyframes head-gold-glow {
-      0%, 100% {
-        filter: drop-shadow(0 0 3px rgba(250, 204, 21, 0.7));
-      }
-      50% {
-        filter: drop-shadow(0 0 7px rgba(253, 224, 71, 0.98)) drop-shadow(0 0 12px rgba(245, 158, 11, 0.65));
-      }
+      filter: drop-shadow(0 0 4px rgba(250, 204, 21, 0.7));
     }
     .wip-row {
       background: rgba(210, 153, 34, 0.06);
@@ -685,11 +679,14 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     .msg-cell {
       flex: 1;
       min-width: 0;
+      overflow: hidden;
       display: flex;
       align-items: center;
       gap: 6px;
     }
     .commit-title {
+      flex: 1;
+      min-width: 0;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -779,7 +776,19 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       border: 1px solid rgba(210, 153, 34, 0.35);
     }
     .head-badge {
-      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
+    }
+    :host-context([data-theme='light']) .head-badge {
+      box-shadow: 0 0 0 1.5px rgba(15, 23, 42, 0.5);
+    }
+    :host-context([data-theme='light']) .wip-gold-chip {
+      color: #92400e;
+      background: rgba(217, 119, 6, 0.18);
+      border-color: rgba(180, 83, 9, 0.55);
+      box-shadow: none;
+    }
+    .main-branch-badge {
+      font-weight: 700;
     }
     .detached-head-badge {
       background: rgba(240, 136, 62, 0.25);
@@ -1024,7 +1033,6 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
       background: rgba(250, 204, 21, 0.16);
       border: 1.5px solid #fde047;
       box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
-      animation: head-gold-glow 2.2s ease-in-out infinite;
       flex-shrink: 0;
     }
     .wip-stat {
@@ -1055,10 +1063,11 @@ import { AuthorAvatarComponent } from '../../shared/author-avatar/author-avatar.
     }
   `]
 })
-export class CommitGraphComponent {
+export class CommitGraphComponent implements OnDestroy {
   readonly store = inject(RepoStore);
   private readonly api = inject(GitApiService);
   private readonly prompt = inject(PromptDialogService);
+  private readonly ngZone = inject(NgZone);
 
   readonly contextMenu = signal<{ x: number; y: number; commit: CommitNode } | null>(null);
   readonly chipMenu = signal<{ x: number; y: number; commit: CommitNode; ref: RefBadge } | null>(null);
@@ -1067,6 +1076,11 @@ export class CommitGraphComponent {
   private hoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
   @ViewChild('searchInput') searchInputRef?: ElementRef<HTMLInputElement>;
+  @ViewChild(CdkVirtualScrollViewport) viewport?: CdkVirtualScrollViewport;
+
+  trackBySha(_index: number, c: CommitNode): string {
+    return c.sha;
+  }
   readonly searchQuery = signal('');
   readonly searchHits = signal<CommitSearchHit[]>([]);
   readonly searchTotal = signal(0);
@@ -1142,11 +1156,11 @@ export class CommitGraphComponent {
   readonly shaColWidth = signal(68);
   readonly effectiveGraphWidth = computed(() => this.graphColWidth() ?? this.graphWidth());
 
-  private resizingCol: {
-    col: 'branch' | 'graph' | 'author-left' | 'author-right' | 'date';
-    startX: number;
-    startWidth: number;
-  } | null = null;
+  private colDragCleanup: (() => void) | null = null;
+
+  ngOnDestroy(): void {
+    this.colDragCleanup?.();
+  }
 
   @HostListener('document:click')
   @HostListener('document:keydown.escape')
@@ -1275,8 +1289,13 @@ export class CommitGraphComponent {
     await this.store.ensureCommitLoaded(hit.sha);
     this.store.selectCommit(hit.sha);
     setTimeout(() => {
-      const row = document.querySelector(`[data-sha="${hit.sha}"]`);
-      row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const commitIdx = this.store.commits().findIndex(c => c.sha === hit.sha);
+      if (commitIdx >= 0 && this.viewport) {
+        this.viewport.scrollToIndex(commitIdx, 'smooth');
+      } else {
+        const row = document.querySelector(`[data-sha="${hit.sha}"]`);
+        row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
     }, 30);
   }
 
@@ -1291,6 +1310,30 @@ export class CommitGraphComponent {
       r.type === 'REMOTE_BRANCH' ? 2 :
       r.type === 'TAG' ? 3 : 4;
     return [...(c.refs || [])].sort((a, b) => score(a) - score(b));
+  }
+
+  isMainRef(ref: RefBadge): boolean {
+    if (ref.type !== 'LOCAL_BRANCH' && ref.type !== 'REMOTE_BRANCH') return false;
+    return isMainBranchName(ref.name, ref.type === 'REMOTE_BRANCH');
+  }
+
+  refChipStyle(ref: RefBadge): Record<string, string> | null {
+    if (ref.type !== 'LOCAL_BRANCH' && ref.type !== 'REMOTE_BRANCH') {
+      return null;
+    }
+    this.store.settings();
+    const c = getBranchBadgeColors(ref.name, ref.type === 'REMOTE_BRANCH');
+    const style: Record<string, string> = {
+      background: c.background,
+      color: c.color,
+      'border-color': c.borderColor
+    };
+    if (c.boxShadow) {
+      style['box-shadow'] = ref.head
+        ? `${c.boxShadow}, 0 0 0 1px var(--text-primary)`
+        : c.boxShadow;
+    }
+    return style;
   }
 
   fitRefsLayout(c: CommitNode): { visible: RefBadge[]; hiddenCount: number } {
@@ -1346,35 +1389,67 @@ export class CommitGraphComponent {
   startResize(event: MouseEvent, col: 'branch' | 'graph' | 'author-left' | 'author-right' | 'date'): void {
     event.preventDefault();
     event.stopPropagation();
+    this.colDragCleanup?.();
     const startWidth =
       col === 'branch' ? this.branchColWidth() :
       col === 'graph' ? this.effectiveGraphWidth() :
       col === 'date' ? this.dateColWidth() :
       this.authorColWidth();
-    this.resizingCol = { col, startX: event.clientX, startWidth };
-  }
+    const startX = event.clientX;
+    let latestX = startX;
+    let rafId: number | null = null;
 
-  @HostListener('document:mousemove', ['$event'])
-  onResizeMove(event: MouseEvent): void {
-    if (!this.resizingCol) return;
-    const dx = event.clientX - this.resizingCol.startX;
-    const { col, startWidth } = this.resizingCol;
-    if (col === 'branch') {
-      this.branchColWidth.set(Math.max(80, Math.min(460, startWidth + dx)));
-    } else if (col === 'graph') {
-      this.graphColWidth.set(Math.max(60, Math.min(420, startWidth + dx)));
-    } else if (col === 'author-left') {
-      this.authorColWidth.set(Math.max(80, Math.min(360, startWidth - dx)));
-    } else if (col === 'author-right') {
-      this.authorColWidth.set(Math.max(80, Math.min(360, startWidth + dx)));
-    } else if (col === 'date') {
-      this.dateColWidth.set(Math.max(44, Math.min(240, startWidth + dx)));
-    }
-  }
+    this.ngZone.runOutsideAngular(() => {
+      const applyWidth = () => {
+        rafId = null;
+        const dx = latestX - startX;
+        this.ngZone.run(() => {
+          if (col === 'branch') {
+            this.branchColWidth.set(Math.max(80, Math.min(460, startWidth + dx)));
+          } else if (col === 'graph') {
+            this.graphColWidth.set(Math.max(60, Math.min(420, startWidth + dx)));
+          } else if (col === 'author-left') {
+            this.authorColWidth.set(Math.max(80, Math.min(360, startWidth - dx)));
+          } else if (col === 'author-right') {
+            this.authorColWidth.set(Math.max(80, Math.min(360, startWidth + dx)));
+          } else if (col === 'date') {
+            this.dateColWidth.set(Math.max(44, Math.min(240, startWidth + dx)));
+          }
+        });
+      };
 
-  @HostListener('document:mouseup')
-  onResizeEnd(): void {
-    this.resizingCol = null;
+      const onMove = (e: MouseEvent) => {
+        latestX = e.clientX;
+        if (rafId === null) {
+          rafId = requestAnimationFrame(applyWidth);
+        }
+      };
+
+      const onUp = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+          applyWidth();
+        }
+        cleanup();
+      };
+
+      const cleanup = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        if (this.colDragCleanup === cleanup) {
+          this.colDragCleanup = null;
+        }
+      };
+
+      this.colDragCleanup = cleanup;
+      document.addEventListener('mousemove', onMove, { passive: true });
+      document.addEventListener('mouseup', onUp, { once: true });
+    });
   }
 
   onRefBadgeClick(event: MouseEvent, commit: CommitNode): void {

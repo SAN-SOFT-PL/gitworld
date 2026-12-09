@@ -12,6 +12,13 @@ let backendPort = null;
 const appToken = crypto.randomBytes(24).toString('hex');
 
 function findBackendJar() {
+  const pkgVersion = (() => {
+    try {
+      return require('./package.json').version;
+    } catch {
+      return null;
+    }
+  })();
   const candidates = [
     path.join(process.resourcesPath || '', 'backend'),
     path.join(__dirname, 'resources', 'backend'),
@@ -19,8 +26,15 @@ function findBackendJar() {
   ];
   for (const dir of candidates) {
     if (fs.existsSync(dir)) {
-      const files = fs.readdirSync(dir).filter(f => f.startsWith('gitworld-backend-') && f.endsWith('.jar'));
+      const files = fs.readdirSync(dir)
+        .filter(f => f.startsWith('gitworld-backend-') && f.endsWith('.jar'))
+        .sort()
+        .reverse();
       if (files.length > 0) {
+        if (pkgVersion) {
+          const exact = files.find(f => f === `gitworld-backend-${pkgVersion}.jar`);
+          if (exact) return path.join(dir, exact);
+        }
         return path.join(dir, files[0]);
       }
     }

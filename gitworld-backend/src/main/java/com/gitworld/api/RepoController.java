@@ -109,6 +109,26 @@ public class RepoController {
         return gitService.listRepoFiles(repoId, q);
     }
 
+    @GetMapping("/blame")
+    public java.util.List<GitRepositoryService.BlameLine> getBlame(
+            @PathVariable String repoId,
+            @RequestParam String path,
+            @RequestParam(required = false) String sha
+    ) throws Exception {
+        return gitService.getBlame(repoId, path, sha);
+    }
+
+    public record GitignoreRequest(String pattern) {}
+
+    @PostMapping("/gitignore")
+    public java.util.Map<String, Object> addToGitignore(
+            @PathVariable String repoId,
+            @RequestBody GitignoreRequest req
+    ) throws Exception {
+        boolean added = gitService.addToGitignore(repoId, req.pattern());
+        return java.util.Map.of("pattern", req.pattern() == null ? "" : req.pattern().trim(), "added", added);
+    }
+
     @PutMapping("/file")
     public java.util.Map<String, Object> saveWorkingFile(@PathVariable String repoId, @RequestBody SaveFileRequest req) throws Exception {
         gitService.writeWorkingFile(repoId, req.path(), req.content());
@@ -131,6 +151,11 @@ public class RepoController {
     @PostMapping("/merge/abort")
     public GitCommandResult abortMerge(@PathVariable String repoId) {
         return gitService.abortOperation(repoId);
+    }
+
+    @PostMapping("/merge/continue")
+    public GitCommandResult continueOperation(@PathVariable String repoId) {
+        return gitService.continueOperation(repoId);
     }
 
     @GetMapping("/diff")

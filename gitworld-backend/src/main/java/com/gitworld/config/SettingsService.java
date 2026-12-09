@@ -34,7 +34,8 @@ public class SettingsService {
             String githubUser,
             boolean githubConnected,
             String aiCommand,
-            String theme
+            String theme,
+            String graphMode
     ) {}
 
     public record StoredProfile(
@@ -52,6 +53,7 @@ public class SettingsService {
             String githubClientId,
             String aiCommand,
             String theme,
+            String graphMode,
             // Legacy single-profile fields for automatic migration
             String sshKeyPath,
             String githubUser,
@@ -61,7 +63,7 @@ public class SettingsService {
     private final ObjectMapper objectMapper;
     private final Path settingsFile;
     private volatile StoredSettings current = new StoredSettings(
-            "ff-possible", null, new ArrayList<>(), "", "", "dark", "", "", ""
+            "ff-possible", null, new ArrayList<>(), "", "", "dark", "compact", "", "", ""
     );
 
     public SettingsService(ObjectMapper objectMapper) {
@@ -121,6 +123,7 @@ public class SettingsService {
                     safeTrim(loaded.githubClientId()),
                     safeTrim(loaded.aiCommand()),
                     isBlank(loaded.theme()) ? "dark" : loaded.theme().trim(),
+                    safeGraphMode(loaded.graphMode()),
                     "",
                     "",
                     ""
@@ -140,7 +143,7 @@ public class SettingsService {
                 : "Default (" + Paths.get(detectedKey).getFileName() + ")";
         String id = "default";
         List<StoredProfile> list = List.of(new StoredProfile(id, label, "", "", detectedKey));
-        current = new StoredSettings(current.defaultPullMode(), id, list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), id, list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), safeGraphMode(current.graphMode()), "", "", "");
         persist();
     }
 
@@ -193,10 +196,12 @@ public class SettingsService {
 
     public synchronized AppSettingsDto updateGeneralSettings(AppSettingsDto incoming) {
         if (incoming == null) return toPublicDto(current);
-        String pullMode = isBlank(incoming.defaultPullMode()) ? "ff-possible" : incoming.defaultPullMode().trim();
+        String pullMode = isBlank(incoming.defaultPullMode()) ? safeTrim(current.defaultPullMode()) : incoming.defaultPullMode().trim();
+        if (isBlank(pullMode)) pullMode = "ff-possible";
         String clientId = incoming.githubClientId() != null ? incoming.githubClientId().trim() : current.githubClientId();
         String aiCommand = incoming.aiCommand() != null ? incoming.aiCommand().trim() : safeTrim(current.aiCommand());
         String theme = !isBlank(incoming.theme()) ? incoming.theme().trim() : safeTheme(current.theme());
+        String graphMode = !isBlank(incoming.graphMode()) ? safeGraphMode(incoming.graphMode()) : safeGraphMode(current.graphMode());
         current = new StoredSettings(
                 pullMode,
                 current.activeProfileId(),
@@ -204,6 +209,7 @@ public class SettingsService {
                 clientId,
                 aiCommand,
                 theme,
+                graphMode,
                 "", "", ""
         );
         persist();
@@ -249,7 +255,7 @@ public class SettingsService {
         }
 
         String nextClientId = isBlank(clientId) ? current.githubClientId() : clientId.trim();
-        current = new StoredSettings(current.defaultPullMode(), resolvedId, list, nextClientId, safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), resolvedId, list, nextClientId, safeTrim(current.aiCommand()), safeTheme(current.theme()), safeGraphMode(current.graphMode()), "", "", "");
         persist();
         return toPublicDto(current);
     }
@@ -269,14 +275,14 @@ public class SettingsService {
                 break;
             }
         }
-        current = new StoredSettings(current.defaultPullMode(), current.activeProfileId(), list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), current.activeProfileId(), list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), safeGraphMode(current.graphMode()), "", "", "");
         persist();
         return toPublicDto(current);
     }
 
     public synchronized AppSettingsDto activateProfile(String profileId) {
         if (current.profiles().stream().anyMatch(p -> p.id().equals(profileId))) {
-            current = new StoredSettings(current.defaultPullMode(), profileId, new ArrayList<>(current.profiles()), current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
+            current = new StoredSettings(current.defaultPullMode(), profileId, new ArrayList<>(current.profiles()), current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), safeGraphMode(current.graphMode()), "", "", "");
             persist();
         }
         return toPublicDto(current);
@@ -289,7 +295,7 @@ public class SettingsService {
         if (profileId.equals(nextActive)) {
             nextActive = list.isEmpty() ? null : list.get(0).id();
         }
-        current = new StoredSettings(current.defaultPullMode(), nextActive, list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), "", "", "");
+        current = new StoredSettings(current.defaultPullMode(), nextActive, list, current.githubClientId(), safeTrim(current.aiCommand()), safeTheme(current.theme()), safeGraphMode(current.graphMode()), "", "", "");
         persist();
         return toPublicDto(current);
     }
@@ -320,8 +326,14 @@ public class SettingsService {
                 active.map(StoredProfile::githubUser).orElse(""),
                 active.map(p -> !isBlank(p.githubToken())).orElse(false),
                 safeTrim(s.aiCommand()),
-                safeTheme(s.theme())
+                safeTheme(s.theme()),
+                safeGraphMode(s.graphMode())
         );
+    }
+
+    private String safeGraphMode(String m) {
+        if (m == null) return "compact";
+        return "full".equalsIgnoreCase(m.trim()) ? "full" : "compact";
     }
 
     private String safeTheme(String t) {

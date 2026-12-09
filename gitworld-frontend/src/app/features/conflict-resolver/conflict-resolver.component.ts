@@ -75,6 +75,17 @@ const EXT_TO_LANG: Record<string, string> = {
             }
           </div>
           <div class="header-actions">
+            @if (store.status()?.inProgressOp; as op) {
+              <button
+                class="btn-abort-op"
+                type="button"
+                (click)="store.abortMerge()"
+                [title]="'Abort ' + op.toLowerCase()"
+              >
+                <lucide-icon name="rotate-ccw" [size]="13"></lucide-icon>
+                <span>{{ op === 'REBASE' ? 'Abort Rebase' : op === 'CHERRY_PICK' ? 'Abort Cherry-Pick' : op === 'REVERT' ? 'Abort Revert' : 'Abort Merge' }}</span>
+              </button>
+            }
             @if (!isDeleteModifyConflict()) {
               @if (hasUnresolved()) {
                 <button
@@ -434,6 +445,35 @@ const EXT_TO_LANG: Record<string, string> = {
     .btn-save:disabled {
       opacity: 0.4;
       cursor: not-allowed;
+    }
+    .btn-abort-op {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(248, 81, 73, 0.16);
+      border: 1px solid rgba(248, 81, 73, 0.45);
+      color: #ff7b72;
+    }
+    .btn-abort-op:hover {
+      background: rgba(248, 81, 73, 0.28);
+      color: #ffdcd7;
+    }
+    :host-context([data-theme='light']) .btn-abort-op {
+      background: rgba(207, 34, 46, 0.12);
+      border-color: rgba(207, 34, 46, 0.45);
+      color: #cf222e;
+    }
+    :host-context([data-theme='light']) .btn-abort-op:hover {
+      background: rgba(207, 34, 46, 0.22);
+      color: #a40e26;
+    }
+    :host-context([data-theme='light']) .btn-save-partial {
+      color: #0369a1;
+      border-color: rgba(3, 105, 161, 0.45);
     }
     .close-btn {
       width: 26px;

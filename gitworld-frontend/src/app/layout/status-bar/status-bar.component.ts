@@ -1,4 +1,4 @@
-import { Component, HostListener, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { LucideAngularModule } from 'lucide-angular';
@@ -10,6 +10,7 @@ import { SmartSessionSummary } from '../../core/models/git.models';
   selector: 'app-status-bar',
   standalone: true,
   imports: [CommonModule, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <footer class="status-bar">
       <div class="sb-left">
@@ -330,7 +331,6 @@ import { SmartSessionSummary } from '../../core/models/git.models';
       align-items: center;
       border-radius: 4px;
       box-shadow: 0 0 10px rgba(245, 196, 81, 0.35);
-      animation: mcpGlow 2.2s ease-in-out infinite;
     }
     .mcp-pill {
       display: inline-flex;
@@ -382,6 +382,22 @@ import { SmartSessionSummary } from '../../core/models/git.models';
     .mcp-menu-item.highlight {
       color: #ffd866;
       font-weight: 600;
+    }
+    :host-context([data-theme='light']) .mcp-pill {
+      background: rgba(180, 120, 0, 0.14);
+      border-color: rgba(180, 120, 0, 0.55);
+      color: #92400e;
+    }
+    :host-context([data-theme='light']) .mcp-pill:hover {
+      background: rgba(180, 120, 0, 0.24);
+    }
+    :host-context([data-theme='light']) .mcp-menu-item.highlight {
+      color: #92400e;
+    }
+    :host-context([data-theme='light']) .session-pill {
+      color: #6d28d9;
+      background: rgba(124, 58, 237, 0.12);
+      border-color: rgba(124, 58, 237, 0.4);
     }
     @keyframes mcpGlow {
       0%, 100% { box-shadow: 0 0 8px rgba(245, 196, 81, 0.28); }
