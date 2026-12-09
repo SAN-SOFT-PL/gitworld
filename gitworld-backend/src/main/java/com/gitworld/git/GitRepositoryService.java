@@ -121,13 +121,29 @@ public class GitRepositoryService {
             status.getConflicting().forEach(p -> unstaged.add(new FileStatusDto(p, null, "CONFLICT", false)));
 
             String inProgressOp = detectInProgressOp(repo.getDirectory().toPath());
+            if (inProgressOp == null) {
+                inProgressOp = mapRepoState(repo.getRepositoryState());
+            }
             return new StatusResponseDto(branch, unstaged, staged, ahead, behind, inProgressOp);
         }
     }
 
+    private String mapRepoState(org.eclipse.jgit.lib.RepositoryState state) {
+        if (state == null) return null;
+        return switch (state) {
+            case MERGING, MERGING_RESOLVED -> "MERGE";
+            case REBASING, REBASING_REBASING, REBASING_MERGE, REBASING_INTERACTIVE -> "REBASE";
+            case CHERRY_PICKING, CHERRY_PICKING_RESOLVED -> "CHERRY_PICK";
+            case REVERTING, REVERTING_RESOLVED -> "REVERT";
+            default -> null;
+        };
+    }
+
     private String detectInProgressOp(Path gitDir) {
         if (Files.exists(gitDir.resolve("MERGE_HEAD"))) return "MERGE";
-        if (Files.exists(gitDir.resolve("rebase-merge")) || Files.exists(gitDir.resolve("rebase-apply"))) return "REBASE";
+        if (Files.exists(gitDir.resolve("rebase-merge"))
+                || Files.exists(gitDir.resolve("rebase-apply"))
+                || Files.exists(gitDir.resolve("REBASE_HEAD"))) return "REBASE";
         if (Files.exists(gitDir.resolve("CHERRY_PICK_HEAD"))) return "CHERRY_PICK";
         if (Files.exists(gitDir.resolve("REVERT_HEAD"))) return "REVERT";
         return null;
@@ -758,6 +774,123 @@ public class GitRepositoryService {
 
     public record SymbolMatch(String path, int line, String kind, String preview) {}
 
+    public record BlameLine(
+            int line,
+            String sha,
+            String shortSha,
+            String author,
+            String authorEmail,
+            long authorTime,
+            String summary
+    ) {}
+
+    public List<BlameLine> getBlame(String repoId, String relativePath, String sha) throws IOException {
+        if (relativePath == null || relativePath.isBlank()) {
+            return List.of();
+        }
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        GitCommandResult res = (sha != null && !sha.isBlank())
+                ? cli.run(repoDir, "blame", "--line-porcelain", sha.trim(), "--", relativePath)
+                : cli.run(repoDir, "blame", "--line-porcelain", "--", relativePath);
+        if (!res.success() || res.stdout() == null || res.stdout().isBlank()) {
+            return List.of();
+        }
+        List<BlameLine> result = new ArrayList<>();
+        String[] lines = res.stdout().split("\\r?\\n");
+        String curSha = "";
+        int curFinalLine = 0;
+        String curAuthor = "";
+        String curEmail = "";
+        long curTime = 0L;
+        String curSummary = "";
+        boolean inEntry = false;
+
+        for (String raw : lines) {
+            if (!inEntry) {
+                if (raw.length() >= 42 && raw.charAt(40) == ' ') {
+                    String candidateSha = raw.substring(0, 40);
+                    String[] parts = raw.substring(41).split("\\s+");
+                    if (parts.length >= 2) {
+                        try {
+                            curFinalLine = Integer.parseInt(parts[1]);
+                            curSha = candidateSha;
+                            curAuthor = "";
+                            curEmail = "";
+                            curTime = 0L;
+                            curSummary = "";
+                            inEntry = true;
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
+                continue;
+            }
+            if (raw.startsWith("\t")) {
+                boolean uncommitted = curSha.chars().allMatch(c -> c == '0');
+                String shortSha = uncommitted ? "WIP" : curSha.substring(0, Math.min(7, curSha.length()));
+                String author = (curAuthor == null || curAuthor.isBlank())
+                        ? (uncommitted ? "Not Committed Yet" : "Unknown")
+                        : curAuthor;
+                result.add(new BlameLine(
+                        curFinalLine,
+                        uncommitted ? "" : curSha,
+                        shortSha,
+                        author,
+                        curEmail,
+                        curTime,
+                        curSummary
+                ));
+                inEntry = false;
+            } else if (raw.startsWith("author ")) {
+                curAuthor = raw.substring("author ".length()).trim();
+            } else if (raw.startsWith("author-mail ")) {
+                String mail = raw.substring("author-mail ".length()).trim();
+                if (mail.startsWith("<") && mail.endsWith(">") && mail.length() >= 2) {
+                    mail = mail.substring(1, mail.length() - 1);
+                }
+                curEmail = mail;
+            } else if (raw.startsWith("author-time ")) {
+                try {
+                    curTime = Long.parseLong(raw.substring("author-time ".length()).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            } else if (raw.startsWith("summary ")) {
+                curSummary = raw.substring("summary ".length()).trim();
+            }
+        }
+        return result;
+    }
+
+    public boolean addToGitignore(String repoId, String rawPattern) throws IOException {
+        if (rawPattern == null || rawPattern.isBlank()) {
+            throw new IllegalArgumentException("Pattern must not be empty");
+        }
+        String pattern = rawPattern.trim().replace('\\', '/');
+        while (pattern.startsWith("/")) {
+            pattern = pattern.substring(1);
+        }
+        if (pattern.isEmpty() || pattern.contains("\n") || pattern.contains("\r")) {
+            throw new IllegalArgumentException("Invalid .gitignore pattern");
+        }
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        Path gitignore = repoDir.resolve(".gitignore");
+        String existing = Files.exists(gitignore) ? Files.readString(gitignore, StandardCharsets.UTF_8) : "";
+        String[] lines = existing.split("\\r?\\n");
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.equals(pattern) || trimmed.equals("/" + pattern)) {
+                return false;
+            }
+        }
+        StringBuilder next = new StringBuilder(existing);
+        if (!existing.isEmpty() && !existing.endsWith("\n")) {
+            next.append('\n');
+        }
+        next.append(pattern).append('\n');
+        Files.writeString(gitignore, next.toString(), StandardCharsets.UTF_8);
+        return true;
+    }
+
     public List<String> listRepoFiles(String repoId, String query) throws IOException {
         Path repoDir = workspaceService.requireRepoPath(repoId);
         GitCommandResult res = cli.run(repoDir, "ls-files");
@@ -887,13 +1020,23 @@ public class GitRepositoryService {
         return cli.run(repoDir, "rm", "-f", "--", relativePath);
     }
 
+    private Path resolveGitDir(Path repoDir) {
+        try (Repository repo = openRepo(repoDir)) {
+            return repo.getDirectory().toPath();
+        } catch (IOException e) {
+            return repoDir.resolve(".git");
+        }
+    }
+
     public GitCommandResult abortOperation(String repoId) {
         Path repoDir = workspaceService.requireRepoPath(repoId);
-        Path gitDir = repoDir.resolve(".git");
+        Path gitDir = resolveGitDir(repoDir);
         if (Files.exists(gitDir.resolve("MERGE_HEAD"))) {
             return cli.run(repoDir, "merge", "--abort");
         }
-        if (Files.exists(gitDir.resolve("rebase-merge")) || Files.exists(gitDir.resolve("rebase-apply"))) {
+        if (Files.exists(gitDir.resolve("rebase-merge"))
+                || Files.exists(gitDir.resolve("rebase-apply"))
+                || Files.exists(gitDir.resolve("REBASE_HEAD"))) {
             return cli.run(repoDir, "rebase", "--abort");
         }
         if (Files.exists(gitDir.resolve("CHERRY_PICK_HEAD"))) {
@@ -901,6 +1044,36 @@ public class GitRepositoryService {
         }
         if (Files.exists(gitDir.resolve("REVERT_HEAD"))) {
             return cli.run(repoDir, "revert", "--abort");
+        }
+        try (Repository repo = openRepo(repoDir)) {
+            String mapped = mapRepoState(repo.getRepositoryState());
+            if ("MERGE".equals(mapped)) {
+                return cli.run(repoDir, "reset", "--merge");
+            }
+            if ("REBASE".equals(mapped)) {
+                return cli.run(repoDir, "rebase", "--abort");
+            }
+        } catch (IOException ignored) {
+        }
+        return new GitCommandResult(false, "", "No merge, rebase, cherry-pick, or revert in progress", 1);
+    }
+
+    public GitCommandResult continueOperation(String repoId) {
+        Path repoDir = workspaceService.requireRepoPath(repoId);
+        Path gitDir = resolveGitDir(repoDir);
+        if (Files.exists(gitDir.resolve("rebase-merge"))
+                || Files.exists(gitDir.resolve("rebase-apply"))
+                || Files.exists(gitDir.resolve("REBASE_HEAD"))) {
+            return cli.run(repoDir, "-c", "core.editor=true", "rebase", "--continue");
+        }
+        if (Files.exists(gitDir.resolve("MERGE_HEAD"))) {
+            return cli.run(repoDir, "-c", "core.editor=true", "merge", "--continue");
+        }
+        if (Files.exists(gitDir.resolve("CHERRY_PICK_HEAD"))) {
+            return cli.run(repoDir, "-c", "core.editor=true", "cherry-pick", "--continue");
+        }
+        if (Files.exists(gitDir.resolve("REVERT_HEAD"))) {
+            return cli.run(repoDir, "-c", "core.editor=true", "revert", "--continue");
         }
         return new GitCommandResult(false, "", "No merge, rebase, cherry-pick, or revert in progress", 1);
     }

@@ -1,8 +1,9 @@
-import { AfterViewInit, Component, ElementRef, HostListener, OnDestroy, QueryList, ViewChildren, computed, effect, inject, signal } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, QueryList, ViewChildren, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { LucideAngularModule } from 'lucide-angular';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { WebglAddon } from '@xterm/addon-webgl';
 import { GitApiService } from '../../core/services/git-api.service';
 import { TerminalTab } from '../../core/models/git.models';
 import { RepoStore } from '../../core/state/repo.store';
@@ -14,12 +15,14 @@ interface TermSession {
   ws: WebSocket;
   resizeObserver: ResizeObserver;
   hostEl: HTMLDivElement;
+  cleanup: () => void;
 }
 
 @Component({
   selector: 'app-terminal-drawer',
   standalone: true,
   imports: [CommonModule, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="terminal-drawer" [style.height.px]="height()">
       <div class="term-resizer" (mousedown)="startResize($event)" title="Drag to resize terminal"></div>
@@ -88,6 +91,7 @@ interface TermSession {
       background: var(--bg-bar);
       border-top: 1px solid var(--border-color);
       flex-shrink: 0;
+      contain: layout style;
     }
     .term-resizer {
       position: absolute;
@@ -133,7 +137,7 @@ interface TermSession {
       height: 22px;
       padding: 0 8px;
       border-radius: 5px;
-      background: rgba(255, 255, 255, 0.04);
+      background: var(--surface-subtle);
       border: 1px solid transparent;
       color: var(--text-secondary);
       cursor: pointer;
@@ -142,7 +146,7 @@ interface TermSession {
       font-size: 11px;
     }
     .term-tab:hover {
-      background: rgba(255, 255, 255, 0.08);
+      background: var(--surface-soft);
       color: var(--text-primary);
     }
     .term-tab.active {
@@ -154,6 +158,10 @@ interface TermSession {
       background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(168, 85, 247, 0.18));
       border-color: rgba(168, 85, 247, 0.35);
       color: #f3e8ff;
+    }
+    :host-context([data-theme='light']) .term-tab.ai-tab {
+      color: #5b21b6;
+      border-color: rgba(124, 58, 237, 0.45);
     }
     .term-tab.ai-tab.active {
       background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(168, 85, 247, 0.32));
@@ -167,18 +175,16 @@ interface TermSession {
       font-weight: 800;
       letter-spacing: 0.04em;
       background: linear-gradient(90deg, #7dd3fc, #e879f9, #7dd3fc);
-      background-size: 200% auto;
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
-      animation: ai-shimmer 2.8s linear infinite;
+    }
+    :host-context([data-theme='light']) .ai-sparkle-badge {
+      background: linear-gradient(90deg, #0284c7, #7c3aed, #0284c7);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
     }
     .sparkle-ic {
       color: #e879f9;
-      filter: drop-shadow(0 0 4px rgba(232, 121, 249, 0.7));
-    }
-    @keyframes ai-shimmer {
-      0% { background-position: 0% center; }
-      100% { background-position: 200% center; }
     }
     .term-ic {
       opacity: 0.75;
@@ -207,11 +213,11 @@ interface TermSession {
       justify-content: center;
       border-radius: 5px;
       color: var(--text-secondary);
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--surface-subtle);
       flex-shrink: 0;
     }
     .term-add-btn:hover {
-      background: rgba(255, 255, 255, 0.12);
+      background: var(--surface-strong);
       color: var(--text-primary);
     }
     .term-actions {
@@ -232,7 +238,7 @@ interface TermSession {
       font-size: 11px;
       padding: 2px 7px;
       border-radius: 4px;
-      background: rgba(255, 255, 255, 0.08);
+      background: var(--surface-soft);
       color: var(--text-primary);
     }
     .terminal-hosts {
@@ -240,20 +246,23 @@ interface TermSession {
       min-height: 0;
       position: relative;
       background: #070b12;
+      contain: layout style;
     }
     .terminal-host {
       width: 100%;
       height: 100%;
       padding: 4px 8px;
       overflow: hidden;
+      contain: strict;
     }
   `]
 })
 export class TerminalDrawerComponent implements AfterViewInit, OnDestroy {
   readonly store = inject(RepoStore);
   private readonly api = inject(GitApiService);
+  private readonly ngZone = inject(NgZone);
   readonly height = signal(240);
-  private resizeState: { startY: number; startHeight: number } | null = null;
+  private dragCleanup: (() => void) | null = null;
 
   readonly repoTabs = computed(() => {
     const repoId = this.store.activeTabId();
@@ -284,20 +293,48 @@ export class TerminalDrawerComponent implements AfterViewInit, OnDestroy {
 
   startResize(event: MouseEvent): void {
     event.preventDefault();
-    this.resizeState = { startY: event.clientY, startHeight: this.height() };
-  }
+    this.dragCleanup?.();
+    const startY = event.clientY;
+    const startHeight = this.height();
+    let rafId: number | null = null;
+    let latestY = startY;
 
-  @HostListener('document:mousemove', ['$event'])
-  onResizeMove(event: MouseEvent): void {
-    if (!this.resizeState) return;
-    const dy = event.clientY - this.resizeState.startY;
-    const maxH = Math.max(200, window.innerHeight - 180);
-    this.height.set(Math.max(110, Math.min(maxH, this.resizeState.startHeight - dy)));
-  }
+    this.ngZone.runOutsideAngular(() => {
+      const applyHeight = () => {
+        rafId = null;
+        const dy = latestY - startY;
+        const maxH = Math.max(200, window.innerHeight - 180);
+        const nextH = Math.max(110, Math.min(maxH, startHeight - dy));
+        this.ngZone.run(() => this.height.set(nextH));
+      };
 
-  @HostListener('document:mouseup')
-  onResizeEnd(): void {
-    this.resizeState = null;
+      const onMove = (e: MouseEvent) => {
+        latestY = e.clientY;
+        if (rafId === null) {
+          rafId = requestAnimationFrame(applyHeight);
+        }
+      };
+
+      const onUp = () => {
+        cleanup();
+      };
+
+      const cleanup = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        if (this.dragCleanup === cleanup) {
+          this.dragCleanup = null;
+        }
+      };
+
+      this.dragCleanup = cleanup;
+      document.addEventListener('mousemove', onMove, { passive: true });
+      document.addEventListener('mouseup', onUp, { once: true });
+    });
   }
 
   ngAfterViewInit(): void {
@@ -337,80 +374,154 @@ export class TerminalDrawerComponent implements AfterViewInit, OnDestroy {
     if (activeId) {
       const activeSess = this.sessions.get(activeId);
       if (activeSess) {
-        setTimeout(() => {
-          activeSess.fitAddon.fit();
-          if (activeSess.ws.readyState === WebSocket.OPEN) {
-            activeSess.ws.send(JSON.stringify({ type: 'resize', cols: activeSess.term.cols, rows: activeSess.term.rows }));
-          }
-          activeSess.term.focus();
-        }, 0);
+        this.ngZone.runOutsideAngular(() => {
+          requestAnimationFrame(() => {
+            activeSess.fitAddon.fit();
+            if (activeSess.ws.readyState === WebSocket.OPEN) {
+              activeSess.ws.send(JSON.stringify({ type: 'resize', cols: activeSess.term.cols, rows: activeSess.term.rows }));
+            }
+            activeSess.term.focus();
+          });
+        });
       }
     }
   }
 
   private createSession(tab: TerminalTab, hostEl: HTMLDivElement): TermSession {
-    const term = new Terminal({
-      fontSize: 12.5,
-      fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
-      theme: {
-        background: '#070b12',
-        foreground: '#e8f1fc'
-      },
-      cursorBlink: true
-    });
-    const fitAddon = new FitAddon();
-    term.loadAddon(fitAddon);
-    term.open(hostEl);
-    fitAddon.fit();
-
-    const token = this.api.getToken();
-    const tokenParam = token ? `&token=${encodeURIComponent(token)}` : '';
-    const url = `${this.api.getWsBaseUrl()}/ws/terminal?repoId=${encodeURIComponent(tab.repoId)}${tokenParam}`;
-    const ws = new WebSocket(url);
-
-    let initialSent = false;
-    ws.onopen = () => {
-      fitAddon.fit();
-      ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-      if (tab.initialCommand && !initialSent) {
-        initialSent = true;
-        const cmd = tab.initialCommand;
-        setTimeout(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(cmd + '\r');
+    return this.ngZone.runOutsideAngular(() => {
+      const term = new Terminal({
+        fontSize: 12.5,
+        fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+        scrollback: 2000,
+        fastScrollModifier: 'alt',
+        theme: {
+          background: '#070b12',
+          foreground: '#e8f1fc'
+        },
+        cursorBlink: true
+      });
+      const fitAddon = new FitAddon();
+      term.loadAddon(fitAddon);
+      term.open(hostEl);
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => {
+          try {
+            webgl.dispose();
+          } catch {
           }
-        }, 160);
+        });
+        term.loadAddon(webgl);
+      } catch {
       }
-    };
-    ws.onmessage = (ev) => {
-      term.write(ev.data);
-    };
-
-    term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(data);
-      }
-    });
-
-    const resizeObserver = new ResizeObserver(() => {
-      if (hostEl.style.display === 'none') return;
       fitAddon.fit();
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-      }
-    });
-    resizeObserver.observe(hostEl);
 
-    return { tabId: tab.id, term, fitAddon, ws, resizeObserver, hostEl };
+      const token = this.api.getToken();
+      const tokenParam = token ? `&token=${encodeURIComponent(token)}` : '';
+      const url = `${this.api.getWsBaseUrl()}/ws/terminal?repoId=${encodeURIComponent(tab.repoId)}${tokenParam}`;
+      const ws = new WebSocket(url);
+
+      let lastCols = term.cols;
+      let lastRows = term.rows;
+      let initialSent = false;
+      let initialTimer: ReturnType<typeof setTimeout> | null = null;
+      let writeBuffer = '';
+      let writeRafId: number | null = null;
+      let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const flushWrites = () => {
+        writeRafId = null;
+        if (writeBuffer.length > 0) {
+          const chunk = writeBuffer;
+          writeBuffer = '';
+          term.write(chunk);
+        }
+      };
+
+      const sendResizeIfNeeded = () => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        if (term.cols !== lastCols || term.rows !== lastRows) {
+          lastCols = term.cols;
+          lastRows = term.rows;
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        }
+      };
+
+      ws.onopen = () => {
+        fitAddon.fit();
+        lastCols = term.cols;
+        lastRows = term.rows;
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        if (tab.initialCommand && !initialSent) {
+          initialSent = true;
+          const cmd = tab.initialCommand;
+          initialTimer = setTimeout(() => {
+            initialTimer = null;
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(cmd + '\r');
+            }
+          }, 160);
+        }
+      };
+
+      ws.onmessage = (ev) => {
+        if (typeof ev.data === 'string') {
+          writeBuffer += ev.data;
+          if (writeRafId === null) {
+            writeRafId = requestAnimationFrame(flushWrites);
+          }
+        }
+      };
+
+      term.onData((data) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(data);
+        }
+      });
+
+      const resizeObserver = new ResizeObserver(() => {
+        if (hostEl.style.display === 'none') return;
+        if (resizeTimer !== null) {
+          clearTimeout(resizeTimer);
+        }
+        resizeTimer = setTimeout(() => {
+          resizeTimer = null;
+          if (hostEl.style.display === 'none') return;
+          fitAddon.fit();
+          sendResizeIfNeeded();
+        }, 120);
+      });
+      resizeObserver.observe(hostEl);
+
+      const cleanup = () => {
+        if (initialTimer !== null) {
+          clearTimeout(initialTimer);
+          initialTimer = null;
+        }
+        if (writeRafId !== null) {
+          cancelAnimationFrame(writeRafId);
+          writeRafId = null;
+        }
+        if (resizeTimer !== null) {
+          clearTimeout(resizeTimer);
+          resizeTimer = null;
+        }
+        writeBuffer = '';
+      };
+
+      return { tabId: tab.id, term, fitAddon, ws, resizeObserver, hostEl, cleanup };
+    });
   }
 
   private disposeSession(sess: TermSession): void {
+    sess.cleanup();
     sess.resizeObserver.disconnect();
     sess.ws.close();
     sess.term.dispose();
   }
 
   ngOnDestroy(): void {
+    this.dragCleanup?.();
     for (const sess of this.sessions.values()) {
       this.disposeSession(sess);
     }

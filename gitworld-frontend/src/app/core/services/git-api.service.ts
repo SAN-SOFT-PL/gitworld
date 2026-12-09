@@ -3,6 +3,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable, Subject } from 'rxjs';
 import {
   AppSettings,
+  BlameLine,
   CommitDetails,
   CommitSearchResponse,
   DiffResponse,
@@ -334,6 +335,22 @@ export class GitApiService {
     );
   }
 
+  getBlame(repoId: string, path: string, sha?: string): Observable<BlameLine[]> {
+    const q = sha ? `&sha=${encodeURIComponent(sha)}` : '';
+    return this.http.get<BlameLine[]>(
+      this.url(`/api/repos/${repoId}/blame?path=${encodeURIComponent(path)}${q}`),
+      { headers: this.headers() }
+    );
+  }
+
+  addToGitignore(repoId: string, pattern: string): Observable<{ pattern: string; added: boolean }> {
+    return this.http.post<{ pattern: string; added: boolean }>(
+      this.url(`/api/repos/${repoId}/gitignore`),
+      { pattern },
+      { headers: this.headers() }
+    );
+  }
+
   searchSymbols(repoId: string, q: string): Observable<SymbolMatch[]> {
     return this.http.get<SymbolMatch[]>(
       this.url(`/api/repos/${repoId}/symbols?q=${encodeURIComponent(q)}`),
@@ -374,6 +391,14 @@ export class GitApiService {
   abortMerge(repoId: string): Observable<GitCommandResult> {
     return this.http.post<GitCommandResult>(
       this.url(`/api/repos/${repoId}/merge/abort`),
+      {},
+      { headers: this.headers() }
+    );
+  }
+
+  continueOperation(repoId: string): Observable<GitCommandResult> {
+    return this.http.post<GitCommandResult>(
+      this.url(`/api/repos/${repoId}/merge/continue`),
       {},
       { headers: this.headers() }
     );

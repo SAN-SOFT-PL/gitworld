@@ -1,4 +1,4 @@
-import { Component, ElementRef, HostListener, OnDestroy, ViewChild, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, OnDestroy, ViewChild, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
@@ -22,7 +22,7 @@ import { sql } from '@codemirror/lang-sql';
 import { xml } from '@codemirror/lang-xml';
 import { GitApiService } from '../../core/services/git-api.service';
 import { RepoStore } from '../../core/state/repo.store';
-import { SymbolMatch } from '../../core/models/git.models';
+import { BlameLine, SymbolMatch } from '../../core/models/git.models';
 
 interface DiffRow {
   oldNum: number | null;
@@ -94,6 +94,7 @@ const EXT_TO_LANG: Record<string, string> = {
   selector: 'app-diff-viewer',
   standalone: true,
   imports: [CommonModule, FormsModule, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.activeDiff(); as diff) {
       <div class="diff-overlay">
@@ -112,6 +113,18 @@ const EXT_TO_LANG: Record<string, string> = {
               >
                 <lucide-icon name="message-square" [size]="12"></lucide-icon>
                 <span>Comment File</span>
+              </button>
+            }
+            @if (!editing()) {
+              <button
+                type="button"
+                class="edit-btn blame-btn"
+                [class.active]="blameEnabled()"
+                (click)="toggleBlame()"
+                title="Toggle Git Blame annotations"
+              >
+                <lucide-icon name="git-commit-horizontal" [size]="12"></lucide-icon>
+                <span>{{ blameLoading() ? 'Blame...' : 'Blame' }}</span>
               </button>
             }
             @if (diff.editable && !editing()) {
@@ -224,6 +237,22 @@ const EXT_TO_LANG: Record<string, string> = {
                     title="Add review comment on this line"
                     (click)="openCommentComposer(rowLine(row), null, hunkHeader, rowCodeText(row))"
                   >+</button>
+                }
+                @if (blameEnabled()) {
+                  @let bl = blameForLine(row.newNum ?? row.oldNum);
+                  <span
+                    class="blame-col"
+                    [class.uncommitted]="bl && !bl.sha"
+                    [style.borderLeftColor]="blameAccentColor(bl?.sha)"
+                    [title]="blameTooltip(bl)"
+                    (click)="onBlameClick($event, bl)"
+                  >
+                    @if (bl) {
+                      <span class="blame-sha">{{ bl.shortSha }}</span>
+                      <span class="blame-author">{{ bl.author }}</span>
+                      <span class="blame-date">{{ formatBlameDate(bl.authorTime) }}</span>
+                    }
+                  </span>
                 }
                 <span class="ln old-ln clickable-ln" (click)="onLineNumberClick($event, row)" title="Click or Shift+Click to select line range">{{ row.oldNum ?? '' }}</span>
                 <span class="ln new-ln clickable-ln" (click)="onLineNumberClick($event, row)" title="Click or Shift+Click to select line range">{{ row.newNum ?? '' }}</span>
@@ -405,6 +434,22 @@ const EXT_TO_LANG: Record<string, string> = {
                       <code class="code-col" [innerHTML]="row.leftHtml" (click)="onCodeClick($event)"></code>
                     </div>
                     <div class="split-half right-half" [class]="row.rightKind">
+                      @if (blameEnabled()) {
+                        @let bl = blameForLine(row.rightNum);
+                        <span
+                          class="blame-col"
+                          [class.uncommitted]="bl && !bl.sha"
+                          [style.borderLeftColor]="blameAccentColor(bl?.sha)"
+                          [title]="blameTooltip(bl)"
+                          (click)="onBlameClick($event, bl)"
+                        >
+                          @if (bl) {
+                            <span class="blame-sha">{{ bl.shortSha }}</span>
+                            <span class="blame-author">{{ bl.author }}</span>
+                            <span class="blame-date">{{ formatBlameDate(bl.authorTime) }}</span>
+                          }
+                        </span>
+                      }
                       <span class="ln">{{ row.rightNum ?? '' }}</span>
                       <span class="sign-col">{{ row.rightKind === 'add' ? '+' : '' }}</span>
                       <code class="code-col" [innerHTML]="row.rightHtml" (click)="onCodeClick($event)"></code>
@@ -578,6 +623,57 @@ const EXT_TO_LANG: Record<string, string> = {
       border-right: 1px solid rgba(255, 255, 255, 0.06);
       color: var(--text-muted);
     }
+    .edit-btn.blame-btn.active {
+      background: rgba(88, 166, 255, 0.22);
+      border-color: rgba(88, 166, 255, 0.65);
+      color: var(--accent-blue);
+    }
+    .blame-col {
+      width: 196px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 7px;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      background: var(--gutter-bg);
+      border-left: 3px solid transparent;
+      border-right: 1px solid var(--border-color);
+      user-select: none;
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .blame-col:hover {
+      background: rgba(88, 166, 255, 0.1);
+      color: var(--text-primary);
+    }
+    .blame-col.uncommitted {
+      border-left-color: var(--accent-orange) !important;
+      color: var(--accent-orange);
+      cursor: default;
+    }
+    .blame-sha {
+      font-family: var(--font-mono);
+      color: var(--accent-blue);
+      flex-shrink: 0;
+      width: 48px;
+    }
+    .blame-col.uncommitted .blame-sha {
+      color: var(--accent-orange);
+    }
+    .blame-author {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .blame-date {
+      flex-shrink: 0;
+      font-size: 10px;
+      opacity: 0.78;
+    }
     .view-switch {
       display: flex;
       background: var(--bg-app);
@@ -617,6 +713,7 @@ const EXT_TO_LANG: Record<string, string> = {
       font-size: 12px;
       line-height: 1.55;
       user-select: text;
+      contain: layout style;
     }
     .hunk-block {
       border: 1px solid var(--border-color);
@@ -624,6 +721,7 @@ const EXT_TO_LANG: Record<string, string> = {
       overflow: hidden;
       margin-bottom: 14px;
       background: var(--bg-panel);
+      contain: layout style;
     }
     .hunk-header {
       display: flex;
@@ -677,6 +775,9 @@ const EXT_TO_LANG: Record<string, string> = {
       display: flex;
       align-items: stretch;
       min-height: 20px;
+      contain: layout style;
+      content-visibility: auto;
+      contain-intrinsic-size: 20px;
     }
     .diff-row.add {
       background: rgba(46, 160, 67, 0.14);
@@ -692,8 +793,8 @@ const EXT_TO_LANG: Record<string, string> = {
       padding: 0 6px;
       text-align: right;
       color: var(--text-muted);
-      background: rgba(0, 0, 0, 0.18);
-      border-right: 1px solid rgba(255, 255, 255, 0.04);
+      background: var(--gutter-bg);
+      border-right: 1px solid var(--border-color);
       flex-shrink: 0;
       user-select: none;
       font-size: 11px;
@@ -719,6 +820,9 @@ const EXT_TO_LANG: Record<string, string> = {
     .split-row {
       display: flex;
       width: 100%;
+      contain: layout style;
+      content-visibility: auto;
+      contain-intrinsic-size: 20px;
     }
     .split-half {
       flex: 1;
@@ -1139,6 +1243,9 @@ export class DiffViewerComponent implements OnDestroy {
   readonly replyingReviewId = signal<string | null>(null);
   readonly fullFileLines = signal<string[] | null>(null);
   readonly expandedGaps = signal<Record<number, { fromTop: number; fromBottom: number }>>({});
+  readonly blameEnabled = signal(false);
+  readonly blameLoading = signal(false);
+  readonly blameMap = signal<Map<number, BlameLine>>(new Map());
   commentDraft = '';
   replyDraft = '';
   private rangeAnchorLine: number | null = null;
@@ -1176,13 +1283,26 @@ export class DiffViewerComponent implements OnDestroy {
         this.editing.set(false);
         this.loadedPath = diff?.path ?? null;
       }
+      if (diff?.openBlame && !this.blameEnabled()) {
+        this.blameEnabled.set(true);
+        if (this.blameMap().size === 0) {
+          this.loadBlame(diff.path, diff.commitSha);
+        }
+      }
       if (fileKey !== this.loadedFileKey) {
         this.loadedFileKey = fileKey;
         this.expandedGaps.set({});
         this.fullFileLines.set(null);
         this.selectedRange.set(null);
         this.symbolMenu.set(null);
+        this.blameMap.set(new Map());
         if (diff) {
+          if (diff.openBlame) {
+            this.blameEnabled.set(true);
+          }
+          if (this.blameEnabled()) {
+            this.loadBlame(diff.path, diff.commitSha);
+          }
           if (!diff.fullFileView) {
             this.loadFullFileLines(diff.path, diff.commitSha);
           }
@@ -1211,6 +1331,72 @@ export class DiffViewerComponent implements OnDestroy {
       }
     } catch {
       this.fullFileLines.set(null);
+    }
+  }
+
+  toggleBlame(): void {
+    const next = !this.blameEnabled();
+    this.blameEnabled.set(next);
+    const diff = this.store.activeDiff();
+    if (next && diff && this.blameMap().size === 0) {
+      this.loadBlame(diff.path, diff.commitSha);
+    }
+  }
+
+  private async loadBlame(path: string, sha?: string): Promise<void> {
+    const id = this.store.activeTabId();
+    if (!id) return;
+    this.blameLoading.set(true);
+    try {
+      const lines = await firstValueFrom(this.api.getBlame(id, path, sha));
+      if (this.store.activeDiff()?.path === path) {
+        const map = new Map<number, BlameLine>();
+        for (const item of lines) {
+          map.set(item.line, item);
+        }
+        this.blameMap.set(map);
+      }
+    } catch {
+    } finally {
+      this.blameLoading.set(false);
+    }
+  }
+
+  blameForLine(line: number | null): BlameLine | null {
+    if (line == null) return null;
+    return this.blameMap().get(line) ?? null;
+  }
+
+  blameAccentColor(sha?: string): string {
+    if (!sha) return 'transparent';
+    const colors = ['#58a6ff', '#3fb950', '#a371f7', '#d29922', '#f78166', '#39c5cf', '#db61a2', '#79c0ff'];
+    let h = 0;
+    for (let i = 0; i < sha.length; i++) {
+      h = (h * 31 + sha.charCodeAt(i)) >>> 0;
+    }
+    return colors[h % colors.length];
+  }
+
+  formatBlameDate(epochSec: number): string {
+    if (!epochSec) return '';
+    const d = new Date(epochSec * 1000);
+    const day = String(d.getDate()).padStart(2, '0');
+    const mon = String(d.getMonth() + 1).padStart(2, '0');
+    const yr = String(d.getFullYear()).slice(-2);
+    return `${day}.${mon}.${yr}`;
+  }
+
+  blameTooltip(bl: BlameLine | null): string {
+    if (!bl) return '';
+    if (!bl.sha) return 'Not Committed Yet (working tree)';
+    const dt = bl.authorTime ? new Date(bl.authorTime * 1000).toLocaleString() : '';
+    return `${bl.shortSha} · ${bl.author}${bl.authorEmail ? ' <' + bl.authorEmail + '>' : ''}\n${dt}\n${bl.summary || ''}\nClick to select commit in graph`;
+  }
+
+  onBlameClick(event: MouseEvent, bl: BlameLine | null): void {
+    event.stopPropagation();
+    if (bl?.sha) {
+      this.store.selectCommit(bl.sha);
     }
   }
 

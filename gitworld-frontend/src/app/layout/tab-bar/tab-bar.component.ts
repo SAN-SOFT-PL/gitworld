@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { LucideAngularModule } from 'lucide-angular';
 import { RepoStore } from '../../core/state/repo.store';
@@ -7,6 +7,7 @@ import { RepoStore } from '../../core/state/repo.store';
   selector: 'app-tab-bar',
   standalone: true,
   imports: [CommonModule, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="tab-bar">
       <div class="brand">
@@ -82,6 +83,7 @@ import { RepoStore } from '../../core/state/repo.store';
       height: 100%;
     }
     .tab {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -95,20 +97,34 @@ import { RepoStore } from '../../core/state/repo.store';
       color: var(--text-secondary);
       font-size: 12px;
       flex-shrink: 0;
-      transition: background 0.15s;
+      transition: background 0.15s, border-color 0.15s;
     }
     .tab:hover {
       background: var(--bg-hover);
       color: var(--text-primary);
     }
     .tab.active {
-      background: var(--bg-panel);
+      background: linear-gradient(180deg, rgba(248, 81, 73, 0.16) 0%, var(--bg-panel) 100%);
       color: var(--text-primary);
-      border-color: var(--border-color);
+      border-color: rgba(248, 81, 73, 0.45);
       border-bottom-color: var(--bg-panel);
+    }
+    .tab.active::before {
+      content: '';
+      position: absolute;
+      top: -1px;
+      left: 6px;
+      right: 6px;
+      height: 2.5px;
+      border-radius: 2px;
+      background: #f85149;
+      box-shadow: 0 0 8px rgba(248, 81, 73, 0.75);
     }
     .tab-name {
       font-weight: 600;
+    }
+    .tab.active .tab-name {
+      font-weight: 700;
     }
     .tab-branch {
       font-size: 11px;

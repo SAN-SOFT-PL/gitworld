@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
@@ -6,11 +6,13 @@ import { LucideAngularModule } from 'lucide-angular';
 import { GitApiService } from '../../core/services/git-api.service';
 import { PromptDialogService } from '../../core/services/prompt-dialog.service';
 import { RepoStore } from '../../core/state/repo.store';
+import { getBranchBadgeColors, isMainBranchName } from '../../core/utils/branch-colors';
 
 @Component({
   selector: 'app-left-sidebar',
   standalone: true,
   imports: [CommonModule, FormsModule, LucideAngularModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="left-sidebar">
       <div class="search-box">
@@ -106,8 +108,15 @@ import { RepoStore } from '../../core/state/repo.store';
                   (dblclick)="checkoutBranch(b.name)"
                   title="Double-click to checkout"
                 >
-                  <lucide-icon name="git-branch" [size]="13" class="icon"></lucide-icon>
-                  <span class="label">{{ b.name }}</span>
+                  <span
+                    class="branch-color-dot"
+                    [style.background]="branchColor(b.name, false)"
+                    [style.boxShadow]="branchGlow(b.name, false)"
+                  ></span>
+                  <span class="label" [class.main-branch-label]="isMainBranch(b.name, false)" [style.color]="branchTextColor(b.name, false)">{{ b.name }}</span>
+                  @if (isMainBranch(b.name, false)) {
+                    <span class="main-pill">MAIN</span>
+                  }
                   @if (b.ahead > 0 || b.behind > 0) {
                     <span class="ahead-behind">↑{{ b.ahead }} ↓{{ b.behind }}</span>
                   }
@@ -162,8 +171,11 @@ import { RepoStore } from '../../core/state/repo.store';
                       (dblclick)="checkoutRemoteBranch(rb.name)"
                       title="Double-click to checkout local tracking branch"
                     >
-                      <lucide-icon name="corner-down-right" [size]="12" class="icon"></lucide-icon>
-                      <span class="label">{{ rb.name }}</span>
+                      <span
+                        class="branch-color-dot remote"
+                        [style.background]="branchColor(rb.name, true)"
+                      ></span>
+                      <span class="label" [style.color]="branchTextColor(rb.name, true)">{{ rb.name }}</span>
                       <div class="item-actions">
                         <button title="Checkout local branch" (click)="checkoutRemoteBranch(rb.name)">
                           <lucide-icon name="check" [size]="11"></lucide-icon>
@@ -338,6 +350,32 @@ import { RepoStore } from '../../core/state/repo.store';
       font-family: var(--font-mono);
       color: var(--accent-purple);
     }
+    .branch-color-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .branch-color-dot.remote {
+      width: 7px;
+      height: 7px;
+      opacity: 0.88;
+    }
+    .main-branch-label {
+      font-weight: 700;
+    }
+    .main-pill {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: rgba(248, 81, 73, 0.25);
+      color: #ff6b6b;
+      border: 1px solid rgba(255, 92, 92, 0.65);
+      box-shadow: 0 0 6px rgba(248, 81, 73, 0.4);
+      flex-shrink: 0;
+    }
     .item-actions {
       display: none;
       gap: 3px;
@@ -498,6 +536,25 @@ export class LeftSidebarComponent {
       next.add(id);
       return next;
     });
+  }
+
+  isMainBranch(name: string, isRemote: boolean): boolean {
+    return isMainBranchName(name, isRemote);
+  }
+
+  branchColor(name: string, isRemote: boolean): string {
+    this.store.settings();
+    return getBranchBadgeColors(name, isRemote).color;
+  }
+
+  branchTextColor(name: string, isRemote: boolean): string {
+    this.store.settings();
+    return getBranchBadgeColors(name, isRemote).color;
+  }
+
+  branchGlow(name: string, isRemote: boolean): string {
+    this.store.settings();
+    return getBranchBadgeColors(name, isRemote).boxShadow || 'none';
   }
 
   checkoutBranch(name: string): void {

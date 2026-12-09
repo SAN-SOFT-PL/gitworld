@@ -1,4 +1,4 @@
-import { Component, HostListener, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { LucideAngularModule } from 'lucide-angular';
@@ -13,6 +13,7 @@ type PullMode = 'fetch' | 'ff-possible' | 'ff-only' | 'rebase';
   selector: 'app-action-toolbar',
   standalone: true,
   imports: [CommonModule, LucideAngularModule, AuthorAvatarComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="toolbar">
       <!-- LEFT BREADCRUMB -->
@@ -135,6 +136,18 @@ type PullMode = 'fetch' | 'ff-possible' | 'ff-only' | 'rebase';
           <span class="gk-label">Pop</span>
           <lucide-icon name="archive-restore" [size]="16"></lucide-icon>
         </button>
+
+        @if (store.status()?.inProgressOp; as op) {
+          <button
+            class="gk-btn abort-op-btn"
+            [disabled]="!canRun()"
+            (click)="store.abortMerge()"
+            [title]="'Abort ' + op.toLowerCase()"
+          >
+            <span class="gk-label">{{ op === 'REBASE' ? 'Abort Rebase' : op === 'CHERRY_PICK' ? 'Abort Pick' : op === 'REVERT' ? 'Abort Revert' : 'Abort Merge' }}</span>
+            <lucide-icon name="rotate-ccw" [size]="16"></lucide-icon>
+          </button>
+        }
 
         <button
           class="gk-btn"
@@ -327,6 +340,24 @@ type PullMode = 'fetch' | 'ff-possible' | 'ff-only' | 'rebase';
     .gk-btn.active-btn {
       background: rgba(63, 185, 80, 0.16);
       color: var(--accent);
+    }
+    .gk-btn.abort-op-btn {
+      background: rgba(248, 81, 73, 0.16);
+      border: 1px solid rgba(248, 81, 73, 0.45);
+      color: #ff7b72;
+    }
+    .gk-btn.abort-op-btn:hover:not(:disabled) {
+      background: rgba(248, 81, 73, 0.28);
+      color: #ffdcd7;
+    }
+    :host-context([data-theme='light']) .gk-btn.abort-op-btn {
+      background: rgba(207, 34, 46, 0.12);
+      border-color: rgba(207, 34, 46, 0.45);
+      color: #cf222e;
+    }
+    :host-context([data-theme='light']) .gk-btn.abort-op-btn:hover:not(:disabled) {
+      background: rgba(207, 34, 46, 0.22);
+      color: #a40e26;
     }
     .gk-label {
       font-size: 10px;

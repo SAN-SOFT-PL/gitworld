@@ -1,4 +1,4 @@
-import { Component, Input, computed } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Input, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 
 const PALETTE = [
@@ -10,6 +10,7 @@ const PALETTE = [
   selector: 'app-author-avatar',
   standalone: true,
   imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <span
       class="avatar"
